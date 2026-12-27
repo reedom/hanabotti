@@ -287,6 +287,20 @@ test("the outcome says who answered and how", () => {
   expect(outcome(question(1, { state: "closed" }))).toBe("答えが要らなくなった");
 });
 
+test("PR を移す質問は、選んだ答えと、移したかどうかを出す", () => {
+  const moved = (label: string, from: number | null, is_moved: boolean | null) =>
+    outcome(question(1, {
+      kind: "move", state: "answered", answered_by: "user",
+      answer: { prompts: [{ choices: [label], text: "" }] },
+      moving: { from, reach: "merge", outcome: is_moved === null ? null : { is_moved, text: "PR が、もう開いていない" } },
+    }));
+  expect(moved("移す", 2, true)).toBe("移す と回答。移した");
+  expect(moved("移す", 2, false)).toBe("移す と回答。条件が合わず、移さなかった");
+  expect(moved("加える", null, true)).toBe("加える と回答。加えた");
+  expect(moved("加える", null, false)).toBe("加える と回答。条件が合わず、加えなかった");
+  expect(moved("今のままにする", 2, null)).toBe("今のままにする と回答");
+});
+
 describe("drafts", () => {
   const sending = (state: SendState) => ({ state, text: "72 hours", error: "is_archived", link: "", approved_at: 1 });
   const sent = (state: SendState) => question(1, { kind: "send", state: "answered", answer: { send: { text: "72 hours", seen: null } }, sending: sending(state) });
