@@ -8,6 +8,7 @@ export type Piece = { scene: string; start: number; end: number; speed: number; 
 /** More than this, and the viewer does not get to the end. */
 const LETTERS_PER_SECOND = 6.5;
 
+export const ease = (part: number) => { const x = Math.min(1, Math.max(0, part)); return x * x * (3 - 2 * x); };
 const lengthOf = ({ from, to }: Part) => to - from;
 const sum = (numbers: number[]) => numbers.reduce((total, one) => total + one, 0);
 
