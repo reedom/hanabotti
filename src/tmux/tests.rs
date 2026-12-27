@@ -161,7 +161,7 @@ fn real_tmux(folder: &Path) -> Tmux {
     Tmux { path, socket: ["-f", "/dev/null", "-S", &socket].map(str::to_string).to_vec() }
 }
 
-/// With the real tmux, but never on the server of the user. Run it with `cargo test -- --ignored works_in_a_real_tmux`.
+/// With the real tmux, but never on the server of the user. Run it with `cargo test -- --ignored tab_works_in_a_real_tmux`.
 #[tokio::test]
 #[ignore = "needs tmux"]
 async fn tab_works_in_a_real_tmux() {
@@ -203,6 +203,13 @@ async fn tab_works_in_a_real_tmux() {
     assert_eq!(sessions[0].1, session_name(name, false));
     assert_eq!(tmux.run(&["list-windows", "-a", "-F", "#{window_name}"]).await.unwrap().trim_end(), name);
     assert!(!cwd.join("ran").exists());
+
+    // What the user opens on this server can show Japanese, also when launchd has started it.
+    tmux.run(&["new-window", "-d", "-c", cwd.to_str().unwrap(), "locale charmap > new; mv new charmap"]).await.unwrap();
+    while !cwd.join("charmap").exists() {
+        tokio::time::sleep(ECHO_INTERVAL).await;
+    }
+    assert_eq!(out("charmap"), "UTF-8\n");
 
     // The same name again is a session of its own, and a place is used again.
     let other = tmux.open(&tab(Place::New(name), "other")).await.unwrap();

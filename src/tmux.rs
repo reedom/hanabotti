@@ -32,7 +32,7 @@ const SIZE: [&str; 4] = ["-x", "200", "-y", "50"];
 const IN_SHELL_OF_USER: &str = "exec \"${SHELL:-/bin/zsh}\" -l -i -c \"$0\"";
 /// A server hands what it was started with to every window that the user opens later. So it gets nothing that belongs
 /// to hanabotti or to the agent that called it.
-const PASSED_ON: [&str; 11] = [
+const PASSED_ON: [&str; 12] = [
     "HOME",
     "USER",
     "LOGNAME",
@@ -43,6 +43,7 @@ const PASSED_ON: [&str; 11] = [
     "XDG_CONFIG_HOME",
     "LANG",
     "LC_ALL",
+    "LC_CTYPE",
     "SSH_AUTH_SOCK",
 ];
 /// Stands between two answers, and for an action that did not happen.
@@ -248,6 +249,11 @@ impl Tmux {
         let mut command = std::process::Command::new(&self.path);
         command.env_clear();
         command.envs(PASSED_ON.iter().filter_map(|name| Some((name, std::env::var_os(name)?))));
+        // launchd sets none of them. The windows that the user opens on this server later would not know how to show
+        // Japanese.
+        if ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|name| std::env::var_os(name).is_none()) {
+            command.env("LC_CTYPE", "UTF-8");
+        }
         // Without this, tmux writes every letter that is not ASCII as "_" when no language is set, as under launchd.
         command.arg("-u").args(socket);
         command

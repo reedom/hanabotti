@@ -37,6 +37,8 @@ fn settings_of_the_last_time_stay_until_others_are_named() {
     assert_eq!(settings(&Options::default(), Some(&first)).unwrap(), first);
     let other = settings(&Options { terminal: Some("cmux".into()), ..Options::default() }, Some(&first)).unwrap();
     assert_eq!(Config::parse(&other).unwrap().terminal.name(), "cmux");
+    let tmux = settings(&named("tmux"), None).unwrap();
+    assert_eq!(Config::parse(&tmux).unwrap().terminal.name(), "tmux");
     let unknown = settings(&named("xterm"), None).unwrap();
     assert!(Config::parse(&unknown).is_err());
 }

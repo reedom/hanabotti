@@ -1331,6 +1331,13 @@ summary {
   margin-left: auto;
 }
 
+/* The right side covers the page here, and has a button that leads to a hint as well. */
+@media (max-width: 900px) {
+  .alerts {
+    z-index: 5;
+  }
+}
+
 .muted {
   color: var(--muted);
   font-size: 13px;
