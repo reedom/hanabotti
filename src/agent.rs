@@ -821,6 +821,7 @@ fn brief_for_pulls(
 5. 作業を始めるときと区切りごとに、「{program} pr set OWNER/NAME#番号 --doing '<いま何をしているか。1 文>'」を実行する。画面にそのまま出る。
 6. 判断が要るときは「{program} ask --stops OWNER/NAME#番号」で聞く。{asking}
    - --stops には、答えで中身が変わりうる PR を書く。複数なら「,」でつなぎ、どの PR にも関係しなければ none にする。仮に決めて作った PR は、必ず入れる。その PR は答えが出るまでマージされず、答えが来ると pr ready の記録が取り消される。迷ったら付けない。付けなければ、この仕事の PR をすべて止める。
+   - ほかの仕事に登録されている PR や、この仕事より前に作られた PR を引き受けたいときは、ask ではなく「{program} pr move OWNER/NAME#番号」に {{\"reason\": \"<なぜこの仕事で引き受けるか>\"}} を標準入力で渡して聞く。オーナーがそのカードで選んだときだけ PR が移り、結果は answered の result で届く。
    - 出した後は「{program} stops 質問の番号 OWNER/NAME#番号」で直せる（none と all も使える）。前の指定は置き換わるので、止める PR を毎回すべて書く。関係する PR が増えたら直す。
 7. ci_passed が来たら、範囲にかかわらず、リポジトリの決まりにあるマージ前の手順（レビュー対応、文書の更新など）がすべて済んでいるかを確かめる。済んでいたら、何が変わるかの説明を「{program} pr explain OWNER/NAME#番号 --head <確かめたコミットの完全な SHA>」で記録してから、「{program} pr ready OWNER/NAME#番号 --head <同じ SHA>」を実行する。範囲と条件がそろうと hanabotti がマージし、範囲がマージの手前までなら、pr ready までで、その PR は終わりになる。その先（マージ、dev や QA 環境での確認）に進めてよいかを、ask や返信で聞かない。終わったことと、まだしていないことは、hanabotti がオーナーに知らせる。オーナーが画面で範囲を広げれば、hanabotti がマージするか、resume が届く。終わった後も、CI の失敗やレビューの指摘が届いたら対応する。レビューの承認は hanabotti が待つので、承認前に実行してよい。push し直したとき、answered・asked・reply・event と、is_spec_change が true の told を受け取ったときは、確かめ直してもう一度実行する。push するほどの直しが要ると分かったら、直し始める前に「{program} pr unready OWNER/NAME#番号」で取り消す。手順がすぐに終わらないなら「{program} pr later OWNER/NAME#番号 --minutes <5 から 720>」で、次に見る時刻を決める。
    - pr explain には、標準入力で {{\"what\": \"<使う人から見て、何がどう変わるか。経緯を知らなくても分かる短い文>\", \"points\": [{{\"path\": \"<ファイル>\", \"line\": <変更後の行番号か null>, \"why\": \"<見てほしい理由>\"}}], \"before\": [], \"after\": []}} を渡す。points は、オーナーが目で確かめたほうがよい所だけを、大事な順に書く。無ければ空にする。画面が変わる PR だけ、前と後の画像を「{program} doc add」で足し、その番号を before と after に入れる。push し直したら、次の pr ready の前に書き直す。説明が無くてもマージは止まらない。
@@ -3582,6 +3583,20 @@ esac"#;
                 "{}",
                 work.name
             );
+        }
+    }
+
+    #[test]
+    fn only_briefs_of_works_with_pulls_tell_how_to_take_one_over() {
+        let (_directory, mut ledger) = ledger();
+        ledger.add_project("Exports", "Everyone", &[], Author::User, 1).unwrap();
+        ledger.add_work("Label", 1).unwrap();
+        ledger.add_build("Filter", "Users can filter", &[], Step::Qa, Author::User, 1).unwrap();
+        ledger.start_concierge(1).unwrap();
+        for work in ledger.board().unwrap() {
+            let text = brief(&work, &[], &[], "/x/hanabotti", ALL);
+            let has_pulls = matches!(work.about.kind, WorkKind::Build | WorkKind::Single);
+            assert_eq!(text.contains("/x/hanabotti pr move"), has_pulls, "{}", work.name);
         }
     }
 
