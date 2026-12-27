@@ -349,12 +349,48 @@ async fn the_whole_story_goes_from_the_goal_to_the_end() {
     film.instruct(&concierge.unwrap().name, "見積書の一覧を、1 万件でも待たずに開けるようにして");
     assert!(story::next(&mut film.play, film.now).await.is_err(), "the user has to answer first");
     film.wait(20).await;
-    film.choose(&film.open_questions().remove(0), "100 件");
+    let question = film.open_questions().remove(0);
+    let sheet = &question.documents[1];
+    assert_eq!(sheet.title, "ページに分ける仕組み");
+    let marked = Quote { document: Some(sheet.id), ..quote("先読み 101〜200 件目を、裏で読んでおく") };
+    film.play.ledger().comment(question.id, "これなに？", Some(&marked), film.now).unwrap().unwrap();
+    film.wait(10).await;
+    let question = film.open_questions().remove(0);
+    assert!(question.messages[1].text.starts_with("次に開きそうなページを"));
+    film.choose(&question, "100 件");
     film.wait(20).await;
     assert_eq!(film.cue().await, Some(Cue::Gather));
-    film.wait(12).await;
-    assert_eq!(film.cue().await, Some(Cue::FailCheck));
+    film.wait(20).await;
+    let first = film.pull(41);
+    let states = |film: &Film| -> Vec<String> {
+        film.work(MAIN).about.ticket_copies.into_iter().map(|ticket| ticket.state).collect()
+    };
+    assert_eq!(states(&film).iter().filter(|state| *state == "In Review").count(), 4);
+
+    assert_eq!(film.cue().await, Some(Cue::Review));
+    film.wait(1).await;
+    let pull = film.pull(41);
+    assert_eq!(pull.review.as_deref(), Some("CHANGES_REQUESTED"));
+    assert!(pull.doing.contains("指摘を受けて"));
+    film.wait(11).await;
+    let pull = film.pull(41);
+    assert_ne!(pull.head, first.head);
+    assert!(pull.doing.contains("再レビューを頼みました"));
     film.wait(30).await;
+    let pull = film.pull(41);
+    assert_eq!((pull.review.as_deref(), pull.doing.as_str()), (Some("APPROVED"), "確かめ終えました"));
+
+    assert_eq!(film.cue().await, Some(Cue::Draft));
+    assert!(story::next(&mut film.play, film.now).await.is_err(), "nothing was sent that could be answered");
+    let draft = film.open_questions().remove(0);
+    let text = "控えは、毎朝 9 時に送ってよいですか。".to_string();
+    film.play.ledger().answer(draft.id, &Answer::Send { text, seen: None }, film.now).unwrap().unwrap();
+    film.wait(5).await;
+    assert_eq!(film.cue().await, Some(Cue::AnswerInSlack));
+    film.wait(4).await;
+    assert!(film.work(COPIES).about.tasks.iter().any(|task| task.state == TaskState::Running));
+    film.wait(20).await;
+
     film.widen();
     film.wait(40).await;
     assert_eq!(film.pull(41).done, Step::Qa);

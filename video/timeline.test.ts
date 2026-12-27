@@ -42,3 +42,9 @@ test("the subtitles follow the scenes", () => {
   const text = subtitles([scene("a", 61.5), scene("b", 2)]);
   assert.equal(text, "1\n00:00:00,000 --> 00:01:01,500\na\n\n2\n00:01:01,500 --> 00:01:03,500\nb\n");
 });
+
+test("times that do not add up exactly stay times", () => {
+  const scenes = [0.2, 8.1, 0.7].map((seconds) => scene("a", seconds));
+  const ends = [...subtitles(scenes).matchAll(/--> (\S+)/g)].map(([, end]) => end);
+  assert.deepEqual(ends, ["00:00:00,200", "00:00:08,300", "00:00:09,000"]);
+});

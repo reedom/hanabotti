@@ -30,6 +30,8 @@ const EMPTY: &str = "1 件も無いときに、何を出しますか";
 /// What two answers are for.
 const BOTH: &str = "2 件に答えると、実装を始める";
 const PAGES: &str = include_str!("pages.html");
+/// Longer than what fits beside the question. The user opens it in a tab.
+const AHEAD: &str = include_str!("ahead.html");
 const COUNT: &str = include_str!("count.html");
 const FOLDER: &str = "/acme/quotes";
 const TASKS: [(&str, &str, &str); 4] = [
@@ -119,6 +121,8 @@ pub(super) enum Cue {
     FailCheck,
     SecondPull,
     PassCheck,
+    Review,
+    Draft,
     AnswerInSlack,
 }
 
@@ -138,6 +142,8 @@ impl Cue {
             Cue::FailCheck => "CI が失敗し、エージェントが直す",
             Cue::SecondPull => "次の PR ができる",
             Cue::PassCheck => "次の PR の CI が通る",
+            Cue::Review => "レビューの指摘が届き、エージェントが直して返信する",
+            Cue::Draft => "Slack に送る下書きが届く",
             Cue::AnswerInSlack => "Slack に返信が届く",
         }
     }
@@ -148,13 +154,18 @@ impl Cue {
             Ok::<_, anyhow::Error>(card.map(|card| card.checks.iter().any(|one| one.state == CheckState::Running)))
         };
         Ok(match self {
-            Cue::Ask => Moment::Now,
+            Cue::Ask | Cue::Draft => Moment::Now,
             Cue::Gather if play.cast.tasks.len() < TASKS.len() => Moment::Early("先に、アプリで質問に答える"),
             Cue::Gather => Moment::Now,
             Cue::FailCheck => match is_running(list())? {
                 None => Moment::Early("PR ができるまで待つ"),
                 Some(true) => Moment::Now,
                 Some(false) => Moment::Over,
+            },
+            Cue::Review => match play.card(&list())?.map(|card| card.state) {
+                None => Moment::Early("PR ができるまで待つ"),
+                Some(PullState::Open) => Moment::Now,
+                Some(_) => Moment::Over,
             },
             Cue::SecondPull => match play.card(&list())? {
                 Some(card) if card.state != PullState::Open => Moment::Now,
@@ -190,6 +201,10 @@ pub(super) async fn next(play: &mut Play, now: i64) -> Result<Option<Cue>> {
                     Cue::FailCheck => play.github.fail(&list()),
                     Cue::SecondPull => second_pull(play, now)?,
                     Cue::PassCheck => play.github.pass(&csv()),
+                    Cue::Review => {
+                        play.github.request_changes(&list(), "1 回に返す件数に、上限を決めてください。", now);
+                    }
+                    Cue::Draft => draft(play, now)?,
                     Cue::AnswerInSlack => {
                         play.write_in_slack("9 時で間に合います。土日は送らないでください。", now).await?;
                     }
@@ -221,6 +236,10 @@ pub(super) struct Cast {
     is_question_held: bool,
     /// Its agent asks two questions at once.
     has_two_questions: bool,
+    /// The story shows the other services and a longer document too.
+    is_whole: bool,
+    /// The first pull request has what the review asked for.
+    pub(super) is_reviewed: bool,
     /// The user has changed what the second pull request does.
     is_changed: bool,
     /// Every commit differs from the last one.
@@ -238,6 +257,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
         Scene::S4 => 4,
         Scene::S5 | Scene::S6 | Scene::S7 | Scene::S8 => 5,
     };
+    play.cast.is_whole = scene == Scene::Whole;
     play.cast.is_question_held = scene == Scene::S1;
     play.cast.has_two_questions = scene == Scene::S9;
     if let Some((_, last)) = BEATS[..count].last() {
@@ -253,7 +273,10 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
     let first = [Cue::Gather, Cue::FailCheck, Cue::SecondPull, Cue::PassCheck];
     let later = |count: usize| first[count..].iter().copied();
     play.cast.cues = match scene {
-        Scene::Whole | Scene::S2 | Scene::S3 | Scene::S9 => later(0).collect(),
+        Scene::Whole => {
+            [Cue::Gather, Cue::Review, Cue::Draft, Cue::AnswerInSlack, Cue::SecondPull, Cue::PassCheck].into()
+        }
+        Scene::S2 | Scene::S3 | Scene::S9 => later(0).collect(),
         Scene::S1 => std::iter::once(Cue::Ask).chain(later(0)).collect(),
         Scene::S4 | Scene::S5 => later(2).collect(),
         Scene::S6 | Scene::S7 => [Cue::AnswerInSlack].into(),
@@ -318,6 +341,7 @@ fn move_ticket(play: &mut Play, key: &str, title: &str, state: (&str, &str), now
 
 const DONE: (&str, &str) = ("Done", "completed");
 const IN_PROGRESS: (&str, &str) = ("In Progress", "started");
+const IN_REVIEW: (&str, &str) = ("In Review", "started");
 const TODO: (&str, &str) = ("Todo", "unstarted");
 
 fn task(title: &str, state: TaskState, ticket: Option<&str>, path: Option<&str>) -> NewTask {
@@ -411,7 +435,7 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
     let start = now - 7 * HOUR;
     let new = NewPull { reach: Step::Qa, ..NewPull::new(mail(), None) };
     let status = outside::new_pull(&mail(), "通知メールの文言を直す", start);
-    play.changes.keep(&mail(), changes(&mail(), &status.head));
+    play.changes.keep(&mail(), changes(&mail(), &status.head, false));
     play.github.add(&mail(), status);
     let mail_work = play.ledger().register("通知メールの文言を直す", &[new], start)?;
     play.cast.mail = mail_work;
@@ -532,7 +556,11 @@ fn ask(play: &mut Play, main: i64, now: i64) -> Result<()> {
         blocks: Some(Blocks { text: "一覧の実装".into(), tasks: vec![decide] }),
         ..question(PAGE_SIZE)
     };
-    let mut asked = vec![ledger.ask_with(main, &question, &[picture], now)?];
+    let mut documents = vec![picture];
+    if play.cast.is_whole {
+        documents.push(ledger.add_document(main, "ページに分ける仕組み", AHEAD.as_bytes(), now)?);
+    }
+    let mut asked = vec![ledger.ask_with(main, &question, &documents, now)?];
     if play.cast.has_two_questions {
         asked.push(ask_about_empty(&mut ledger, main, now)?);
     }
@@ -653,6 +681,12 @@ fn gather(play: &mut Play, now: i64) -> Result<()> {
     }
     play.later(build, now + 9 * SECOND, move |play, at| {
         play.open_pull(build, &list(), "見積書の一覧をページに分け、担当者で絞り込む", &tasks, at)?;
+        if play.cast.is_whole {
+            // After the lines have met, so that the video can show both.
+            for (count, (title, key, _)) in (4..).zip(TASKS) {
+                play.later(build, at + count * SECOND, move |play, at| move_ticket(play, key, title, IN_REVIEW, at));
+            }
+        }
         let lesson = about_lesson(
             Depth::Must,
             "一覧の件数は、開いたときに数えたものになった".into(),
@@ -728,9 +762,20 @@ pub(super) fn instructed(play: &mut Play, told: &Told, now: i64) -> Result<i64> 
     Ok(end)
 }
 
-/// What an agent answers when the user asks about something. `words` is what they wrote.
-pub(super) fn reply(title: &str, words: &str) -> &'static str {
+/// The agent has read a review. It answers there after the push.
+pub(super) fn reviewed(play: &mut Play, work: i64, pull: &PullKey, end: i64, now: i64) -> Result<()> {
+    play.cast.is_reviewed = true;
+    play.doing(pull, "レビューの指摘を受けて、1 回に返す件数に上限を付けています", now)?;
+    play.push(work, pull, "上限を 200 件にして返信し、再レビューを頼みました", end);
+    Ok(())
+}
+
+/// What an agent answers when the user asks about something. `words` is what they wrote, and `marked` what it is about.
+pub(super) fn reply(title: &str, words: &str, marked: &str) -> &'static str {
     match title {
+        PAGE_SIZE if marked.contains("先読み") => {
+            "次に開きそうなページを、先に読んでおくことです。番号を押したときには読み終えているので、待たずに切り替わります。"
+        }
         PAGE_SIZE if words.contains("おすすめ") || words.contains("どれ") => {
             "100 件をおすすめします。50 件より見渡しやすく、開く速さはほとんど変わりません。"
         }
@@ -754,9 +799,9 @@ pub(super) fn finished(play: &mut Play, pull: &PullKey, now: i64) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn changes(pull: &PullKey, head: &str) -> Changes {
+pub(super) fn changes(pull: &PullKey, head: &str, is_reviewed: bool) -> Changes {
     if *pull == list() {
-        return outside::paged_list(head);
+        return outside::paged_list(head, is_reviewed);
     }
     let (path, patch) = match pull.repo.as_str() {
         "acme/notices" => {
@@ -773,6 +818,7 @@ pub(super) fn explanation(
     work: i64,
     pull: &PullKey,
     title: &str,
+    is_reviewed: bool,
     now: i64,
 ) -> Result<NewExplanation> {
     if *pull != list() {
@@ -781,11 +827,16 @@ pub(super) fn explanation(
         });
     }
     let point = |path: &str, line, why: &str| Point { path: path.into(), line: Some(line), why: why.into() };
+    let limit = if is_reviewed {
+        "1 回に返す件数を、画面から渡された数で決めている。レビューの指摘を受けて、上限を 200 件にした"
+    } else {
+        "1 回に返す件数を、画面から渡された数で決めている。上限は無い"
+    };
     Ok(NewExplanation {
         what: "一覧は 100 件ずつ出て、開くとすぐに見える。残りは、ページを移ったときに読む。並び順と列は変わらない。"
             .into(),
         points: vec![
-            point("api/quotes.py", 32, "1 回に返す件数を、画面から渡された数で決めている。上限は無い"),
+            point("api/quotes.py", 32, limit),
             point("web/src/QuoteList.tsx", 14, "ページを移るたびに読み直すので、通信が遅いときの見え方が変わる"),
         ],
         before: vec![ledger.add_document(work, "いまの一覧", include_bytes!("before.png"), now)?],

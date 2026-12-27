@@ -2,12 +2,12 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
 use crate::changes::{Changes, FileChange, FileState};
-use crate::config::SlackSettings;
-use crate::feedback::{Comments, Conversation, format_time};
+use crate::config::{Config, SlackSettings};
+use crate::feedback::{Comments, Conversation, Remark, Verdict, Written, format_time};
 use crate::github::{Merging, PullSource};
 use crate::ledger::{Check, CheckState, PullKey, PullState, PullStatus};
 use crate::outbox::{Approved, PostError, Posting, Sent};
@@ -20,6 +20,8 @@ const CHECKS: [&str; 2] = ["画面のテスト", "API のテスト"];
 /// Whoever answers in Slack. Everybody in the story is made up.
 pub(super) const COLLEAGUE: &str = "U0DEMO2";
 const COLLEAGUE_NAME: &str = "青木";
+/// Whoever reviews on GitHub.
+const REVIEWER: &str = "demo-mori";
 pub(super) const CHANNEL: &str = "C0DEMO";
 pub(super) const CHANNEL_NAME: &str = "請求";
 
@@ -28,6 +30,7 @@ pub(super) struct Github {
     pulls: Mutex<Vec<(PullKey, PullStatus)>>,
     /// Those that hanabotti has asked to merge.
     merging: Mutex<Vec<PullKey>>,
+    remarks: Mutex<Vec<(PullKey, Remark)>>,
 }
 
 /// A commit that looks like one.
@@ -40,8 +43,8 @@ fn checks(state: CheckState) -> Vec<Check> {
     CHECKS.iter().map(|name| Check { name: (*name).into(), state, url: String::new(), run: "1".into() }).collect()
 }
 
-/// Splits a list of quotes into pages.
-pub(super) fn paged_list(head: &str) -> Changes {
+/// Splits a list of quotes into pages. `has_limit` is after the review.
+pub(super) fn paged_list(head: &str, has_limit: bool) -> Changes {
     let file = |path: &str, state, added, removed, patch: Option<&str>| FileChange {
         path: path.into(),
         previous: None,
@@ -56,13 +59,17 @@ pub(super) fn paged_list(head: &str) -> Changes {
         return <Table rows={quotes} />;\n+  // Pages follow below.\n }";
     let api = "@@ -30,4 +30,5 @@ def list_quotes(request):\n     quotes = Quote.objects.order_by(\"-id\")\n-    \
         return render(quotes)\n+    page = Paginator(quotes, request.size)\n+    return render(page.get_page(request.page))";
+    let limited = "@@ -30,4 +30,6 @@ def list_quotes(request):\n     quotes = Quote.objects.order_by(\"-id\")\n-    \
+        return render(quotes)\n+    size = min(request.size, 200)\n+    page = Paginator(quotes, size)\n+    \
+        return render(page.get_page(request.page))";
+    let (api, added) = if has_limit { (limited, 3) } else { (api, 2) };
     let test = "@@ -0,0 +1,3 @@\n+def test_second_page_starts_after_the_first(client):\n+    \
         rows = client.get(\"/quotes?page=2&size=100\").json()\n+    assert rows[0][\"id\"] == 900";
     Changes {
         head: head.into(),
         files: vec![
             file("web/src/QuoteList.tsx", FileState::Modified, 3, 2, Some(page)),
-            file("api/quotes.py", FileState::Modified, 2, 1, Some(api)),
+            file("api/quotes.py", FileState::Modified, added, 1, Some(api)),
             file("api/tests/test_quotes.py", FileState::Added, 3, 0, Some(test)),
             file("web/public/empty.png", FileState::Added, 0, 0, None),
             file("web/pnpm-lock.yaml", FileState::Modified, 40, 12, None),
@@ -149,6 +156,34 @@ impl Github {
         });
     }
 
+    /// A colleague asks for changes with these words.
+    pub(super) fn request_changes(&self, pull: &PullKey, body: &str, now: i64) {
+        self.review(pull, Verdict::ChangesRequested, body, now);
+    }
+
+    fn review(&self, pull: &PullKey, verdict: Verdict, body: &str, now: i64) {
+        let mut remarks = self.remarks.lock().expect("no panics while locked");
+        let id = remarks.len() as u64 + 1;
+        let remark = Remark {
+            written: Written::Review(verdict),
+            id,
+            author: REVIEWER.into(),
+            body: body.into(),
+            url: format!("https://github.com/{}/pull/{}#pullrequestreview-{id}", pull.repo, pull.number),
+            at_ms: now,
+        };
+        remarks.push((pull.clone(), remark));
+        let decision = if verdict == Verdict::Approved { "APPROVED" } else { "CHANGES_REQUESTED" };
+        self.change(pull, |status| {
+            status.review = Some(decision.into());
+            status.updated_at = format_time(now);
+        });
+    }
+
+    pub(super) fn approve(&self, pull: &PullKey, now: i64) {
+        self.review(pull, Verdict::Approved, "", now);
+    }
+
     pub(super) fn finish_merge(&self, pull: &PullKey) {
         self.change(pull, |status| *status = merged(pull, status));
     }
@@ -176,8 +211,16 @@ impl Merging for Github {
 }
 
 impl Comments for Github {
-    async fn conversation(&self, _: &PullKey, _: i64) -> Result<Conversation> {
-        bail!("nobody comments on a pull request of the story")
+    async fn conversation(&self, subject: &PullKey, since_ms: i64) -> Result<Conversation> {
+        let status = self.status_of(subject).context("the pull request is gone")?;
+        let remarks = self.remarks.lock().expect("no panics while locked");
+        let new = remarks.iter().filter(|(pull, remark)| pull == subject && remark.at_ms >= since_ms);
+        Ok(Conversation {
+            subject: subject.clone(),
+            title: status.title,
+            viewer: "demo".into(),
+            remarks: new.map(|(_, remark)| remark.clone()).collect(),
+        })
     }
 }
 
@@ -187,6 +230,11 @@ pub(super) struct Slack {
     pub(super) now: AtomicI64,
     /// The thread that the last text started.
     pub(super) thread: Mutex<Option<String>>,
+}
+
+/// What a machine without a settings file has. Nothing starts the programs that it names.
+pub(super) fn config() -> Config {
+    toml::from_str("").expect("every setting has a default")
 }
 
 pub(super) fn settings() -> SlackSettings {
