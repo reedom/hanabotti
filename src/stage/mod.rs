@@ -28,7 +28,7 @@ mod story;
 use play::Play;
 use story::Scene;
 
-pub const USAGE: &str = "usage: hanabotti stage start [S1..S8] [--no-app] [--folder PATH] [--port PORT]
+pub const USAGE: &str = "usage: hanabotti stage start [S1..S9] [--no-app] [--folder PATH] [--port PORT]
        hanabotti stage next [--folder PATH]
        hanabotti stage stop [--folder PATH]";
 
