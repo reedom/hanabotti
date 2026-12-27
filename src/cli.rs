@@ -26,6 +26,7 @@ use crate::projects::{NewTask, NoteKind, Phase, Spot, Talk, TaskState, Turn, Wor
 use crate::questions::{
     ACTION_DONE, ACTION_REFUSED, Answer, AnsweredBy, Author, Blocks, BuildPlan, Choice, Depth, NONE_CHOSEN,
     NewQuestion, Panel, Prompt, QuestionKind, QuestionState, UserAction, about_build, about_lesson, from_word,
+    is_invisible,
 };
 use crate::renaming;
 use crate::replies::{NewReply, Said, Window};
@@ -400,13 +401,6 @@ async fn name_people(slack: &SlackApi, text: &str) -> String {
         }
     }
     text
-}
-
-/// Control characters, and those that change the direction of the text or show nothing.
-fn is_invisible(letter: char) -> bool {
-    letter.is_control()
-        || matches!(letter, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
 fn require_visible(title: &str) -> Result<()> {

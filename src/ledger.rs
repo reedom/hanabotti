@@ -142,6 +142,16 @@ pub struct PullStatus {
     pub updated_at: String,
 }
 
+impl PullStatus {
+    /// Keeps what was known about the same commit while GitHub is still working it out.
+    pub(crate) fn fill_conflict(&mut self, before: Option<&PullStatus>) {
+        if self.is_conflicting.is_none() {
+            self.is_conflicting =
+                before.filter(|before| before.head == self.head).and_then(|before| before.is_conflicting);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryKind {

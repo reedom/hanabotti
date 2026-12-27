@@ -1157,8 +1157,7 @@ impl Ledger {
             self.require_ticket(work, ticket)?;
         }
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let chosen: Option<Step> =
-            transaction.query_row("SELECT reach FROM works WHERE id = ?1", [work], |row| row.get(0))?;
+        let chosen = delivery::chosen_reach(&transaction, work)?;
         let chosen = chosen.context("only a build can add a pull request without --like")?;
         delivery::require_newer(&transaction, work, &new.pull, created_at)?;
         insert_pull(&transaction, work, &NewPull { reach: chosen.min(new.reach), ..new.clone() })?;
@@ -1516,7 +1515,7 @@ pub(crate) mod tests {
     }
 
     /// The agent reads its news and ends the turn.
-    fn handle(ledger: &mut Ledger, session: i64) {
+    pub(crate) fn handle(ledger: &mut Ledger, session: i64) {
         ledger.read_inbox(session, 2).unwrap();
         ledger.finish_news(session, 2).unwrap();
     }

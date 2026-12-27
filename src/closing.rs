@@ -84,7 +84,8 @@ fn members(connection: &Connection, work: i64) -> Result<Vec<i64>> {
     Ok([Some(work), build::build_of(connection, work)?].into_iter().flatten().collect())
 }
 
-fn close(connection: &Connection, work: i64, now: i64) -> Result<()> {
+/// Ends one work, without looking whether it may end.
+pub(crate) fn close(connection: &Connection, work: i64, now: i64) -> Result<()> {
     // The agent hears of a failing check again when the work goes on. Nobody would ask the user about it otherwise.
     let stuck = "SELECT json_extract(content, '$.pull.repo'), json_extract(content, '$.pull.number') FROM questions
                  WHERE work = ?1 AND kind = 'stuck' AND state = 'open'";

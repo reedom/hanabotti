@@ -496,14 +496,24 @@ pub(crate) fn check_owner(connection: &Connection, session: i64, pull: &PullKey)
     Ok(())
 }
 
-/// An older one is not the work of this agent, and the user did not allow it to merge.
-pub(crate) fn require_newer(connection: &Connection, work: i64, pull: &PullKey, created_at: &str) -> Result<()> {
+/// How far the user lets new pull requests of the work go. None for a work that was added with its pull requests.
+pub(crate) fn chosen_reach(connection: &Connection, work: i64) -> Result<Option<Step>> {
+    Ok(connection.query_row("SELECT reach FROM works WHERE id = ?1", [work], |row| row.get(0))?)
+}
+
+/// Whether the pull request was opened after the work began.
+pub(crate) fn is_newer(connection: &Connection, work: i64, created_at: &str) -> Result<bool> {
     let is_newer: Option<bool> = connection.query_row(
         "SELECT unixepoch(?2) * 1000 >= created_at / 1000 * 1000 FROM works WHERE id = ?1",
         params![work, created_at],
         |row| row.get(0),
     )?;
-    if is_newer != Some(true) {
+    Ok(is_newer == Some(true))
+}
+
+/// An older one is not the work of this agent, and the user did not allow it to merge.
+pub(crate) fn require_newer(connection: &Connection, work: i64, pull: &PullKey, created_at: &str) -> Result<()> {
+    if !is_newer(connection, work, created_at)? {
         bail!("{pull} is older than the work. Only the user can add it");
     }
     Ok(())
@@ -959,9 +969,7 @@ impl Ledger {
             transaction.query_row("SELECT work FROM sessions WHERE id = ?1", [session], |row| row.get(0))?;
         require_newer(&transaction, work, pull, created_at)?;
         // A build has its own limit, and the user may have let only this one pull request go further.
-        let limit: Option<Step> =
-            transaction.query_row("SELECT reach FROM works WHERE id = ?1", [work], |row| row.get(0))?;
-        let reach = limit.map_or(reach, |limit| reach.min(limit));
+        let reach = chosen_reach(&transaction, work)?.map_or(reach, |limit| reach.min(limit));
         insert_pull(&transaction, work, &NewPull { reach, last, ..NewPull::new(pull.clone(), None) })?;
         transaction.commit()?;
         Ok(())

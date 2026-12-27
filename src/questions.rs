@@ -448,6 +448,13 @@ CREATE TABLE messages (
 const COLUMNS: &str = "id, work, state, session IS NOT NULL, content, answer, answered_by,
     created_at, ended_at, held_at";
 
+/// Control characters, and those that change the direction of the text or show nothing.
+pub(crate) fn is_invisible(letter: char) -> bool {
+    letter.is_control()
+        || matches!(letter, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
 /// Unit variants only, so that SQL can compare the plain word.
 pub(crate) fn word<T: Serialize>(value: &T) -> Result<String> {
     match serde_json::to_value(value)? {
