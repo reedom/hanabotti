@@ -73,8 +73,12 @@ fn means_repository(before: &str, after: &str) -> bool {
     let is_call = before
         .strip_suffix("repos/")
         .is_some_and(|before| !before.trim_end_matches('/').ends_with(|letter| is_in_name(letter) || letter == '.'));
+    // The page of a pull request in hanabotti.
+    let is_page = before.ends_with("/pulls/")
+        && after.strip_prefix('/').is_some_and(|number| number.starts_with(|digit: char| digit.is_ascii_digit()));
     is_alone
         || is_quoted
+        || is_page
         || (begins && is_number(after))
         || is_call
         || ADDRESSES.iter().any(|address| before.ends_with(address))
@@ -281,6 +285,7 @@ mod tests {
             ("https://github.com/acme/app.", "https://github.com/acme/app-archive."),
             ("git@github.com:acme/app.git", "git@github.com:acme/app-archive.git"),
             ("gh api repos/acme/app/pulls/1", "gh api repos/acme/app-archive/pulls/1"),
+            (r#"{"page":"/pulls/acme/app/12"}"#, r#"{"page":"/pulls/acme/app-archive/12"}"#),
             (r#"{"repo":"acme/app","number":1}"#, r#"{"repo":"acme/app-archive","number":1}"#),
             (r#"{"text":"{\"repo\":\"acme/app\"}"}"#, r#"{"text":"{\"repo\":\"acme/app-archive\"}"}"#),
             ("app#12 と app #9、（app#1）", "app-archive#12 と app-archive #9、（app-archive#1）"),
@@ -297,6 +302,7 @@ mod tests {
             "acme/app-infra#1 acme/app_2#1 acme/app.js#1 my-acme/app#1 x/acme/app#1",
             "https://github.com/acme/app-infra/pull/1",
             "https://github.com/acme/app2",
+            "/pulls/acme/app-infra/1 docs/pulls/acme/app/notes.md",
             "the app, app 12, #12, my-app#12, other/app#12, app.js#1, web.app#1",
             "acme/app を公開する",
         ] {
