@@ -11,8 +11,9 @@ use tokio::sync::watch;
 use super::outside::{self, Github, Slack};
 use super::story;
 use crate::changes::Reader;
+use crate::config::Config;
 use crate::delivery::{NewPull, Policy, Step, StepResult};
-use crate::feedback::format_time;
+use crate::feedback::{Direct, format_time};
 use crate::follow;
 use crate::ledger::{Delivery, DeliveryKind, Ledger, PullCard, PullKey, PullState, WorkCard};
 use crate::monitor;
@@ -28,6 +29,10 @@ const THINKING: i64 = 6 * SECOND;
 const CI: i64 = 6 * SECOND;
 const MERGE: i64 = 3 * SECOND;
 const CHECK: i64 = 6 * SECOND;
+/// Long enough to read the review before the agent has answered it.
+const REPAIR: i64 = 10 * SECOND;
+/// From the request for another review to the approval.
+const REVIEW: i64 = 12 * SECOND;
 /// The limit of a real service would stop the tasks of the works beside the main one.
 pub(super) const PARALLEL_TASKS: usize = 8;
 /// The state settles after a few looks. A story that never does is broken.
@@ -45,6 +50,7 @@ struct Later {
 pub(super) struct Play {
     ledger: Arc<Mutex<Ledger>>,
     pub(super) store: Arc<Mutex<Store>>,
+    config: Config,
     pub(super) github: Github,
     pub(super) slack: Slack,
     /// What the pull requests change. Nothing reads it from GitHub.
@@ -66,6 +72,7 @@ impl Play {
         Play {
             ledger,
             store,
+            config: outside::config(),
             github: Github::default(),
             slack: Slack::default(),
             changes: Arc::default(),
@@ -127,7 +134,8 @@ impl Play {
             self.seen = pulls;
             // Only then, because each look writes, and each write makes the page load again.
             let failing = watch::Sender::new(false);
-            monitor::poll(&self.github, &self.ledger, None, &|_| Policy::default(), &failing, now).await?;
+            let direct = Direct { store: &self.store, config: &self.config };
+            monitor::poll(&self.github, &self.ledger, Some(&direct), &|_| Policy::default(), &failing, now).await?;
             for pull in self.github.take_merging() {
                 self.later_outside(now + MERGE, move |github| github.finish_merge(&pull));
             }
@@ -276,8 +284,9 @@ impl Play {
     fn react(&mut self, work: i64, session: i64, news: &Delivery, now: i64) -> Result<i64> {
         match (news.kind, news.pull.clone(), news.question) {
             (DeliveryKind::Asked, _, Some(question)) => {
-                let title = self.ledger().question(question)?.context("the question is gone")?.content.title;
-                let text = story::reply(&title, &news.detail);
+                let asked = self.ledger().question(question)?.context("the question is gone")?;
+                let marked = asked.messages.last().and_then(|message| message.quote.as_ref());
+                let text = story::reply(&asked.content.title, &news.detail, marked.map_or("", |quote| &quote.text));
                 self.later(work, now + THINKING, move |play, at| {
                     play.ledger().reply(session, question, text, &[], &[], at)
                 });
@@ -295,6 +304,12 @@ impl Play {
             (DeliveryKind::CiFailed, Some(pull), _) => {
                 self.doing(&pull, "失敗したテストの原因を調べています", now)?;
                 self.push(work, &pull, "原因を直したので、テストの結果を待っています", now + THINKING);
+            }
+            // Its turn ends after the push, so that it does not call the old commit ready.
+            (DeliveryKind::Event, Some(pull), _) => {
+                story::reviewed(self, work, &pull, now + REPAIR, now)?;
+                self.later_outside(now + REPAIR + REVIEW, move |github| github.approve(&pull, now + REPAIR + REVIEW));
+                return Ok(now + REPAIR);
             }
             (DeliveryKind::Merged, Some(pull), _) => self.check_environment(work, session, &pull, now)?,
             (DeliveryKind::CiPassed | DeliveryKind::Resume, Some(pull), _) => match self.card(&pull)? {
@@ -343,9 +358,10 @@ impl Play {
     fn explain(&mut self, work: i64, pull: &PullKey, now: i64) -> Result<()> {
         let session = self.session(work)?;
         let status = self.github.status_of(pull).context("the pull request is gone")?;
-        self.changes.keep(pull, story::changes(pull, &status.head));
+        self.changes.keep(pull, story::changes(pull, &status.head, self.cast.is_reviewed));
+        let is_reviewed = self.cast.is_reviewed;
         let mut ledger = self.ledger();
-        let explanation = story::explanation(&mut ledger, work, pull, &status.title, now)?;
+        let explanation = story::explanation(&mut ledger, work, pull, &status.title, is_reviewed, now)?;
         ledger.explain_pull(session, pull, &status.head, &explanation, now)
     }
 

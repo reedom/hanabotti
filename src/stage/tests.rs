@@ -349,12 +349,48 @@ async fn the_whole_story_goes_from_the_goal_to_the_end() {
     film.instruct(&concierge.unwrap().name, "見積書の一覧を、1 万件でも待たずに開けるようにして");
     assert!(story::next(&mut film.play, film.now).await.is_err(), "the user has to answer first");
     film.wait(20).await;
-    film.choose(&film.open_questions().remove(0), "100 件");
+    let question = film.open_questions().remove(0);
+    let sheet = &question.documents[1];
+    assert_eq!(sheet.title, "ページに分ける仕組み");
+    let marked = Quote { document: Some(sheet.id), ..quote("先読み 101〜200 件目を、裏で読んでおく") };
+    film.play.ledger().comment(question.id, "これなに？", Some(&marked), film.now).unwrap().unwrap();
+    film.wait(10).await;
+    let question = film.open_questions().remove(0);
+    assert!(question.messages[1].text.starts_with("次に開きそうなページを"));
+    film.choose(&question, "100 件");
     film.wait(20).await;
     assert_eq!(film.cue().await, Some(Cue::Gather));
-    film.wait(12).await;
-    assert_eq!(film.cue().await, Some(Cue::FailCheck));
+    film.wait(20).await;
+    let first = film.pull(41);
+    let states = |film: &Film| -> Vec<String> {
+        film.work(MAIN).about.ticket_copies.into_iter().map(|ticket| ticket.state).collect()
+    };
+    assert_eq!(states(&film).iter().filter(|state| *state == "In Review").count(), 4);
+
+    assert_eq!(film.cue().await, Some(Cue::Review));
+    film.wait(1).await;
+    let pull = film.pull(41);
+    assert_eq!(pull.review.as_deref(), Some("CHANGES_REQUESTED"));
+    assert!(pull.doing.contains("指摘を受けて"));
+    film.wait(11).await;
+    let pull = film.pull(41);
+    assert_ne!(pull.head, first.head);
+    assert!(pull.doing.contains("再レビューを頼みました"));
     film.wait(30).await;
+    let pull = film.pull(41);
+    assert_eq!((pull.review.as_deref(), pull.doing.as_str()), (Some("APPROVED"), "確かめ終えました"));
+
+    assert_eq!(film.cue().await, Some(Cue::Draft));
+    assert!(story::next(&mut film.play, film.now).await.is_err(), "nothing was sent that could be answered");
+    let draft = film.open_questions().remove(0);
+    let text = "控えは、毎朝 9 時に送ってよいですか。".to_string();
+    film.play.ledger().answer(draft.id, &Answer::Send { text, seen: None }, film.now).unwrap().unwrap();
+    film.wait(5).await;
+    assert_eq!(film.cue().await, Some(Cue::AnswerInSlack));
+    film.wait(4).await;
+    assert!(film.work(COPIES).about.tasks.iter().any(|task| task.state == TaskState::Running));
+    film.wait(20).await;
+
     film.widen();
     film.wait(40).await;
     assert_eq!(film.pull(41).done, Step::Qa);
@@ -543,4 +579,30 @@ fn the_folder_of_the_usual_service_is_refused_behind_a_link_too() {
         std::os::unix::fs::symlink(usual, &link).unwrap();
         assert!(folder_at(&link).is_err());
     }
+}
+
+#[tokio::test]
+async fn an_older_project_shows_where_its_time_went() {
+    let film = Film::start(Scene::Whole).await;
+    let build = film.work("実装: 操作の履歴を残す");
+    let states = |changes: &[crate::timeline::TaskChange]| {
+        let mut tasks = Vec::<(i64, Vec<TaskState>)>::new();
+        for change in changes {
+            match tasks.last_mut().filter(|(task, _)| *task == change.task) {
+                Some((_, states)) => states.push(change.state),
+                None => tasks.push((change.task, vec![change.state])),
+            }
+        }
+        tasks.into_iter().map(|(_, states)| states).collect::<Vec<_>>()
+    };
+    let times = film.play.ledger().times(build.id).unwrap();
+    use TaskState::{Done, Running, Waiting};
+    let running_from =
+        |mut states: Vec<TaskState>| states.split_off(states.iter().position(|state| *state == Running).unwrap());
+    let states: Vec<Vec<TaskState>> = states(&times.tasks).into_iter().map(running_from).collect();
+    assert_eq!(states[0], [Running, Done]);
+    assert_eq!([states[1].first(), states[1].last()], [Some(&Running), Some(&Done)]);
+    assert!(states[1].contains(&Waiting), "nobody waited for the user: {:?}", states[1]);
+    assert_eq!(states[2], [Running, Done]);
+    assert_eq!(film.open_questions().len(), 0);
 }

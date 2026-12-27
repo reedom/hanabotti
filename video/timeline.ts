@@ -43,9 +43,11 @@ export function filmAt(pieces: Piece[], at: number): number | null {
 }
 
 function stamp(seconds: number): string {
-  const [whole, rest] = [Math.floor(seconds), Math.round((seconds % 1) * 1000)];
+  // Before it is split, because the sum of the scenes may be a little less than a whole second.
+  const all = Math.round(seconds * 1000);
+  const whole = Math.floor(all / 1000);
   const two = (number: number) => String(number).padStart(2, "0");
-  return `${two(Math.floor(whole / 3600))}:${two(Math.floor(whole / 60) % 60)}:${two(whole % 60)},${String(rest).padStart(3, "0")}`;
+  return `${two(Math.floor(whole / 3600))}:${two(Math.floor(whole / 60) % 60)}:${two(whole % 60)},${String(all % 1000).padStart(3, "0")}`;
 }
 
 /** As an SRT file. */
