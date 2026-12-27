@@ -1,0 +1,13 @@
+{
+  "name": "hanabotti-video",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.10.1",
+  "scripts": {
+    "make": "node make.ts",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #e9eef2; font-family: "Hiragino Sans", sans-serif; color: #17212b; }
+  #area { position: absolute; inset: 0 0 150px; overflow: hidden; }
+  #area > * { position: absolute; }
+  #picture { width: 1360px; height: 658px; transform-origin: 0 0; }
+  #ring { width: 0; height: 0; border-radius: 50%; border: 5px solid #d9822b; transform: translate(-50%, -50%); }
+  #pointer { width: 44px; filter: drop-shadow(0 2px 3px #0006); }
+  #fast { position: absolute; right: 40px; bottom: 52px; padding: 6px 20px; border-radius: 99px; border: 2px solid #93a1af; color: #d5dde5; font-size: 26px; font-weight: 600; }
+  #caption { position: absolute; inset: auto 0 0; height: 150px; display: grid; place-items: center; background: #17212b; color: #fff; font-size: 50px; font-weight: 600; letter-spacing: 0.02em; }
+  #fade { position: absolute; inset: 0; background: #17212b; pointer-events: none; }
+  [hidden] { display: none !important; }
+
+  #terminal { inset: 60px 150px 50px; border-radius: 18px; overflow: hidden; background: #1c232b; color: #d5dde5; box-shadow: 0 24px 60px #17212b55; }
+  #tabs { display: flex; gap: 6px; padding: 16px 16px 0; background: #11161c; }
+  #tabs span { flex: 1; padding: 16px 14px; border-radius: 10px 10px 0 0; font-size: 23px; white-space: nowrap; color: #93a1af; text-align: center; }
+  #tabs span[data-front="true"] { background: #1c232b; color: #fff; }
+  #tabs span::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 12px; border-radius: 50%; background: #e0a458; }
+  #said { padding: 44px 64px; font-size: 46px; line-height: 1.75; }
+  #said p[data-kind="before"] { color: #7b8997; font-size: 36px; }
+  #said p[data-kind="since"] { margin-top: 46px; color: #e0a458; font-size: 36px; }
+  #said i { display: inline-block; width: 20px; height: 42px; vertical-align: -6px; background: #d5dde5; }
+
+  #end { inset: 0 0 -150px; display: grid; place-content: center; justify-items: center; gap: 34px; background: #e9eef2; }
+  #end img { width: 230px; }
+  #end h1 { font-size: 110px; letter-spacing: 0; }
+  #end p { font-size: 48px; font-weight: 600; line-height: 1.7; text-align: center; }
+</style>
+<div id="area">
+  <img id="picture" alt="">
+  <div id="terminal"><div id="tabs"></div><div id="said"></div></div>
+  <div id="end"><img src="icon.png" alt=""><h1>hanabotti</h1><p>AI に任せた仕事を、<br>あなたの判断が要るところだけに絞って届ける Mac アプリ</p></div>
+  <div id="ring"></div>
+  <div id="pointer"><svg viewBox="0 0 22 30"><path d="M2 2v21l5.4-4.7 3.5 8.2 4-1.7-3.5-8H19z" fill="#17212b" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>
+</div>
+<div id="caption"></div>
+<div id="fast">早送り</div>
+<div id="fade"></div>
+<script>
+  const by = (id) => document.getElementById(id);
+  const place = (element, at) => {
+    element.hidden = !at;
+    if (at) Object.assign(element.style, { left: `${at.x}px`, top: `${at.y}px` });
+  };
+  let shown = null;
+
+  /** Draws one picture of the video. `compose.ts` says what is on it. */
+  window.draw = async ({ file, view, pointer, ring, terminal, isEnd, isFast, caption, dark }) => {
+    by("picture").hidden = !file;
+    if (file && file !== shown) {
+      by("picture").src = file;
+      await by("picture").decode();
+      shown = file;
+    }
+    if (view) by("picture").style.transform = `scale(${view.scale}) translate(${-view.x}px, ${-view.y}px)`;
+    place(by("pointer"), pointer);
+    place(by("ring"), ring);
+    if (ring) Object.assign(by("ring").style, { width: `${ring.size}px`, height: `${ring.size}px`, opacity: ring.opacity });
+    by("terminal").hidden = !terminal;
+    if (terminal) {
+      by("tabs").replaceChildren(...terminal.tabs.map((name, index) => {
+        const tab = document.createElement("span");
+        tab.textContent = name;
+        tab.dataset.front = index === terminal.front;
+        return tab;
+      }));
+      by("said").replaceChildren(...[...terminal.before, ...terminal.lines].map((line, index) => {
+        const text = document.createElement("p");
+        if (index < terminal.before.length) text.dataset.kind = "before";
+        if (index === terminal.before.length) text.dataset.kind = "since";
+        text.textContent = line;
+        return text;
+      }));
+      if (terminal.isBlinkOn) by("said").lastChild.append(document.createElement("i"));
+    }
+    by("end").hidden = !isEnd;
+    by("fast").hidden = !isFast;
+    by("caption").hidden = isEnd;
+    by("caption").textContent = caption;
+    by("fade").style.opacity = dark;
+  };
+</script>
+</html>
