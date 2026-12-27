@@ -5,6 +5,8 @@ kusara:
   id: guide:video-scenarios
   depends_on:
     - guide:features
+  modules:
+    - video/
 ---
 
 # 動画のシナリオの素材
@@ -160,6 +162,21 @@ S9 は、質問が 2 件ある所から始まる。どちらから答えても�
 M15 の「留守中のまとめ」は、1 時間以上離れて戻ったときに出るので、待つ時間が要る。S1 で始め、アプリの上でマウスを動かしてから 1 時間以上触らずに置く。`stage next` で質問を届けてからアプリに戻ると、「あなたを待っているもの」に質問が出る。S4 で範囲を広げてすぐに離れると、「済んだこと」が出る。
 
 ポートが使われているときは `--port`、データの場所を変えるときは `--folder` を付ける。`--folder` は、`next` と `stop` にも同じものを付ける。
+
+### 60 秒の紹介動画を作る
+
+[60 秒](#60-秒) の構成案の動画は、1 つの命令で作り直せる。撮影用の hanabotti を、窓を出さない Chrome で動かして録るので、画面とマウスには触れない。
+
+```sh
+cd video
+pnpm install      # 最初に 1 回
+pnpm make         # ~/Movies/hanabotti/ に hanabotti.mp4 と hanabotti.srt ができる
+```
+
+- Google Chrome、`ffmpeg`、Node.js 26、`hanabotti` が要る。ほかの場所の `hanabotti` を使うときは、環境変数 `HANABOTTI` に書く。
+- 字幕と場面の秒数は `video/scenes.ts` にある。字幕が読み終えられない長さや、操作が収まらない秒数にすると、作らずに理由を出す。
+- 場面の中の操作と、大きく映す所は `video/film.ts` にある。端末の絵、字幕、最後の画面の見た目は `video/frame.html` にある。
+- 操作は実際の速さで映り、待つだけの時間は場面の秒数に合わせて速くなる。速くした所には「早送り」と出る。
 
 ### 撮影用の hanabotti では撮れないもの
 

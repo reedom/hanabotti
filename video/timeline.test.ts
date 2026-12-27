@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { filmAt, lay, type Part, subtitles } from "./timeline.ts";
+
+const real = (scene: string, from: number, to: number): Part => ({ scene, from, to, isWait: false });
+const wait = (scene: string, from: number, to: number): Part => ({ scene, from, to, isWait: true });
+const scene = (name: string, seconds: number) => ({ name, seconds, caption: name });
+
+test("only the waiting gets faster, so that the scene fits", () => {
+  const pieces = lay([scene("a", 6)], [real("a", 10, 12), wait("a", 12, 24), real("a", 24, 25)]);
+  assert.deepEqual(pieces.map(({ start, end, speed }) => [start, end, speed]), [[0, 2, 1], [2, 5, 4], [5, 6, 1]]);
+  assert.equal(filmAt(pieces, 1), 11);
+  assert.equal(filmAt(pieces, 3), 16);
+});
+
+test("a scene that is over early holds its last picture", () => {
+  const pieces = lay([scene("a", 5), scene("b", 2)], [real("a", 0, 3), real("b", 9, 11)]);
+  assert.equal(filmAt(pieces, 4.5), 3);
+  assert.equal(filmAt(pieces, 5.5), 9.5);
+});
+
+test("waiting never gets slower", () => {
+  const pieces = lay([scene("a", 5)], [wait("a", 0, 1), real("a", 1, 2)]);
+  assert.equal(pieces[0].speed, 1);
+  assert.equal(filmAt(pieces, 3), 1);
+  assert.equal(filmAt(pieces, 4.5), 1.5);
+});
+
+test("a drawn scene has no film", () => {
+  assert.equal(filmAt(lay([scene("a", 5)], []), 2), null);
+});
+
+test("a scene that does not fit is refused", () => {
+  assert.throws(() => lay([scene("a", 2)], [real("a", 0, 3)]), /a/);
+});
+
+test("a caption that nobody can read in time is refused", () => {
+  assert.throws(() => subtitles([{ name: "a", seconds: 1, caption: "一秒では読み終えられない長い字幕" }]), /a/);
+});
+
+test("the subtitles follow the scenes", () => {
+  const text = subtitles([scene("a", 61.5), scene("b", 2)]);
+  assert.equal(text, "1\n00:00:00,000 --> 00:01:01,500\na\n\n2\n00:01:01,500 --> 00:01:03,500\nb\n");
+});
