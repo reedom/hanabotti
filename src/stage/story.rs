@@ -26,6 +26,9 @@ const DAY: i64 = 24 * HOUR;
 const NAME: &str = "見積書の一覧を速くする";
 const GOAL: &str = "1 万件でも、待たずに開けるようにする";
 const PAGE_SIZE: &str = "1 ページに何件ずつ出しますか";
+const EMPTY: &str = "1 件も無いときに、何を出しますか";
+/// What two answers are for.
+const BOTH: &str = "2 件に答えると、実装を始める";
 const PAGES: &str = include_str!("pages.html");
 const COUNT: &str = include_str!("count.html");
 const FOLDER: &str = "/acme/quotes";
@@ -71,6 +74,8 @@ pub enum Scene {
     S7,
     /// Three works ask for the same login.
     S8,
+    /// Two questions of one project wait.
+    S9,
 }
 
 impl Scene {
@@ -84,7 +89,8 @@ impl Scene {
             "S6" => Scene::S6,
             "S7" => Scene::S7,
             "S8" => Scene::S8,
-            _ => bail!("no scene {name}. The scenes are S1 to S8"),
+            "S9" => Scene::S9,
+            _ => bail!("no scene {name}. The scenes are S1 to S9"),
         })
     }
 }
@@ -201,7 +207,8 @@ pub(super) async fn next(play: &mut Play, now: i64) -> Result<Option<Cue>> {
 pub(super) struct Cast {
     concierge: i64,
     main: Option<i64>,
-    question: Option<i64>,
+    /// Those of the main project whose answers its agent has not read. The build starts after the last one.
+    questions: Vec<i64>,
     build: Option<i64>,
     pub(super) tasks: Vec<i64>,
     /// The project that talks to a colleague, and what it does.
@@ -212,6 +219,8 @@ pub(super) struct Cast {
     mail: i64,
     /// The question waits for its cue.
     is_question_held: bool,
+    /// Its agent asks two questions at once.
+    has_two_questions: bool,
     /// The user has changed what the second pull request does.
     is_changed: bool,
     /// Every commit differs from the last one.
@@ -224,12 +233,13 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
     add_others(play, scene, now)?;
     let count = match scene {
         Scene::Whole => 0,
-        Scene::S1 | Scene::S3 => 1,
+        Scene::S1 | Scene::S3 | Scene::S9 => 1,
         Scene::S2 => 2,
         Scene::S4 => 4,
         Scene::S5 | Scene::S6 | Scene::S7 | Scene::S8 => 5,
     };
     play.cast.is_question_held = scene == Scene::S1;
+    play.cast.has_two_questions = scene == Scene::S9;
     if let Some((_, last)) = BEATS[..count].last() {
         for (beat, minutes) in &BEATS[..count] {
             let at = now - SETTLED - (last - minutes) * MINUTE;
@@ -243,7 +253,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
     let first = [Cue::Gather, Cue::FailCheck, Cue::SecondPull, Cue::PassCheck];
     let later = |count: usize| first[count..].iter().copied();
     play.cast.cues = match scene {
-        Scene::Whole | Scene::S2 | Scene::S3 => later(0).collect(),
+        Scene::Whole | Scene::S2 | Scene::S3 | Scene::S9 => later(0).collect(),
         Scene::S1 => std::iter::once(Cue::Ask).chain(later(0)).collect(),
         Scene::S4 | Scene::S5 => later(2).collect(),
         Scene::S6 | Scene::S7 => [Cue::AnswerInSlack].into(),
@@ -268,7 +278,7 @@ fn take(play: &mut Play, beat: Beat, now: i64) -> Result<()> {
         }
         Beat::Answer => {
             let answer = PromptAnswer { choices: vec!["100 件".into()], text: String::new() };
-            let question = play.cast.question.context("nobody has asked")?;
+            let question = *play.cast.questions.first().context("nobody has asked")?;
             let answered = play.ledger().answer(question, &Answer::Prompts(vec![answer]), now)?;
             answered.map_err(|_| anyhow::anyhow!("the answer was refused"))?;
         }
@@ -508,7 +518,7 @@ fn ask(play: &mut Play, main: i64, now: i64) -> Result<()> {
     let picture = ledger.add_document(main, "ページに分ける前と後", PAGES.as_bytes(), now)?;
     let question = NewQuestion {
         background: "いまの一覧は、すべての見積書を一度に読みます。1 万件あると、開くまで待たされます。ページに分けると、見えている分だけを読むので、すぐに開きます。".into(),
-        effect: "答えると、実装を始める".into(),
+        effect: if play.cast.has_two_questions { BOTH } else { "答えると、実装を始める" }.into(),
         advice: "100 件をおすすめします。よく使う画面では、2 ページ目までに探しているものが見つかります。".into(),
         prompts: vec![Prompt {
             text: PAGE_SIZE.into(),
@@ -522,18 +532,47 @@ fn ask(play: &mut Play, main: i64, now: i64) -> Result<()> {
         blocks: Some(Blocks { text: "一覧の実装".into(), tasks: vec![decide] }),
         ..question(PAGE_SIZE)
     };
-    let id = ledger.ask_with(main, &question, &[picture], now)?;
+    let mut asked = vec![ledger.ask_with(main, &question, &[picture], now)?];
+    if play.cast.has_two_questions {
+        asked.push(ask_about_empty(&mut ledger, main, now)?);
+    }
     let session = ledger.sessions()?.into_iter().find(|session| session.work == main).context("no agent")?.id;
     ledger.start_waiting(session, now)?;
     drop(ledger);
-    play.cast.question = Some(id);
+    play.cast.questions = asked;
     Ok(())
+}
+
+fn ask_about_empty(ledger: &mut Ledger, main: i64, now: i64) -> Result<i64> {
+    let decide = NewTask {
+        note: "オーナーの答えを待っている".into(),
+        ..task("1 件も無いときの表示を決める", TaskState::Running, Some("DEMO-14"), None)
+    };
+    let decide = ledger.add_task(main, &decide, now)?;
+    let choice = |label: &str, detail: &str| Choice { label: label.into(), detail: detail.into() };
+    let question = NewQuestion {
+        background: "見積書が 1 件も無いと、いまの一覧は何も出しません。読み込んでいる途中なのか、本当に無いのかが分かりません。".into(),
+        effect: BOTH.into(),
+        advice: "文と、見積書を作るボタンをおすすめします。初めて使う人が、次に何をすればよいかが分かります。".into(),
+        prompts: vec![Prompt {
+            text: EMPTY.into(),
+            choices: vec![
+                choice("短い文だけ", "「見積書はまだありません」とだけ出す"),
+                choice("文と、見積書を作るボタン", "おすすめ。その場で 1 件目を作れる"),
+            ],
+            is_multiple: false,
+        }],
+        blocks: Some(Blocks { text: "1 件も無いときの画面の実装".into(), tasks: vec![decide] }),
+        ..question(EMPTY)
+    };
+    ledger.ask_with(main, &question, &[], now)
 }
 
 /// The agent has read an answer.
 pub(super) fn answered(play: &mut Play, work: i64, question: i64, now: i64) -> Result<()> {
-    let answer = play.ledger().question(question)?.and_then(|question| question.answer);
-    if play.cast.question != Some(question) {
+    let asked = play.ledger().question(question)?.context("the question is gone")?;
+    let answer = asked.answer;
+    let Some(at) = play.cast.questions.iter().position(|one| *one == question) else {
         let is_refused = match &answer {
             Some(Answer::Prompts(answers)) => {
                 answers.iter().any(|one| one.choices.iter().any(|choice| choice == ACTION_REFUSED))
@@ -549,17 +588,25 @@ pub(super) fn answered(play: &mut Play, work: i64, question: i64, now: i64) -> R
             play.check_environment(work, session, &mail(), now)?;
         }
         return play.start_tasks(work, now);
-    }
+    };
+    play.cast.questions.remove(at);
     let words = match answer {
         Some(Answer::Prompts(answers)) => {
             answers.into_iter().next().map(|one| one.choices.into_iter().next().unwrap_or(one.text)).unwrap_or_default()
         }
         _ => String::new(),
     };
-    note(play, work, &format!("1 ページの件数は「{words}」にする"), "オーナーの答え", now)?;
-    let about = play.board()?.into_iter().find(|card| card.id == work).context("no project")?.about;
-    for task in &about.tasks {
-        play.ledger().set_task(work, task.id, TaskState::Done, Some("決まったので、実装に渡した"), now)?;
+    let decided = if asked.content.title == EMPTY {
+        format!("1 件も無いときは「{words}」を出す")
+    } else {
+        format!("1 ページの件数は「{words}」にする")
+    };
+    note(play, work, &decided, "オーナーの答え", now)?;
+    for task in asked.content.blocks.into_iter().flat_map(|blocks| blocks.tasks) {
+        play.ledger().set_task(work, task, TaskState::Done, Some("決まったので、実装に渡した"), now)?;
+    }
+    if !play.cast.questions.is_empty() {
+        return Ok(());
     }
     play.later(work, now + 2 * SECOND, move |play, at| {
         let plan = BuildPlan { cwd: FOLDER.into() };
@@ -690,6 +737,7 @@ pub(super) fn reply(title: &str, words: &str) -> &'static str {
         PAGE_SIZE => {
             "ページを移るためのボタンです。いまの一覧には無く、ページに分けると画面の下に出ます。キーボードの左右でも移れるようにします。"
         }
+        EMPTY => "ボタンを押すと、見積書を作る画面が開きます。作り終えると、一覧に 1 件目が出ます。",
         _ if title.starts_with("一覧の件数") => {
             "開き直したときだけ数え直します。足した本人の画面では、足した直後に一覧が開き直されるので、件数も合います。"
         }

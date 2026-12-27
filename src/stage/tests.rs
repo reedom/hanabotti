@@ -114,8 +114,8 @@ impl Film {
     }
 }
 
-const ALL: [Scene; 9] =
-    [Scene::Whole, Scene::S1, Scene::S2, Scene::S3, Scene::S4, Scene::S5, Scene::S6, Scene::S7, Scene::S8];
+const ALL: [Scene; 10] =
+    [Scene::Whole, Scene::S1, Scene::S2, Scene::S3, Scene::S4, Scene::S5, Scene::S6, Scene::S7, Scene::S8, Scene::S9];
 
 #[tokio::test]
 async fn each_scene_starts_the_same_every_time_and_without_a_notice() {
@@ -287,6 +287,60 @@ async fn s8_one_login_lets_three_works_go_on() {
     assert_eq!(film.work("通知メールの文言を直す").pulls[0].done, Step::Qa);
 }
 
+/// The two questions of S9, with what the user chooses.
+const PAIR: [(&str, &str); 2] =
+    [("1 ページに何件ずつ出しますか", "100 件"), ("1 件も無いときに、何を出しますか", "文と、見積書を作るボタン")];
+
+fn answer_to(film: &Film, (title, choice): (&str, &str)) {
+    let question = film.open_questions().into_iter().find(|question| question.content.title == title).expect(title);
+    film.choose(&question, choice);
+}
+
+#[tokio::test]
+async fn s9_two_answers_start_the_work_in_any_order() {
+    for order in [PAIR, [PAIR[1], PAIR[0]]] {
+        let mut film = Film::start(Scene::S9).await;
+        let asked = film.open_questions();
+        let titles: Vec<&str> = asked.iter().map(|question| question.content.title.as_str()).collect();
+        assert_eq!(titles, PAIR.map(|(title, _)| title));
+        assert!(asked.iter().all(|question| question.is_blocking && question.shown_with.is_none()));
+
+        answer_to(&film, order[0]);
+        film.wait(15).await;
+        assert_eq!(film.open_questions().len(), 1);
+        assert!(film.play.board().unwrap().iter().all(|work| work.name != BUILD), "one answer is still missing");
+        let done = film.work(MAIN).about.tasks.into_iter().filter(|task| task.state == TaskState::Done).count();
+        assert_eq!(done, 1);
+
+        answer_to(&film, order[1]);
+        film.wait(15).await;
+        starts_all_tasks_once(&film);
+        assert_eq!(film.cue().await, Some(Cue::Gather));
+    }
+}
+
+#[tokio::test]
+async fn s9_two_answers_at_once_start_the_work_once() {
+    let mut film = Film::start(Scene::S9).await;
+    for one in PAIR {
+        answer_to(&film, one);
+    }
+    film.wait(15).await;
+    starts_all_tasks_once(&film);
+}
+
+fn starts_all_tasks_once(film: &Film) {
+    let builds = film.play.board().unwrap().into_iter().filter(|work| work.name == BUILD).count();
+    assert_eq!(builds, 1);
+    let running = film.work(BUILD).about.tasks.iter().filter(|task| task.state == TaskState::Running).count();
+    assert_eq!(running, 4);
+    let main = film.work(MAIN);
+    assert!(main.about.tasks.iter().all(|task| task.state == TaskState::Done));
+    for (_, choice) in PAIR {
+        assert_eq!(main.about.notes.iter().filter(|note| note.text.contains(choice)).count(), 1, "{choice}");
+    }
+}
+
 #[tokio::test]
 async fn the_whole_story_goes_from_the_goal_to_the_end() {
     let mut film = Film::start(Scene::Whole).await;
@@ -433,7 +487,7 @@ fn the_command_reads_its_words() {
     assert_eq!(parsed("start s4 --no-app --port 50000 --folder /x"), Some((action, Some("/x".into()))));
     assert_eq!(parsed("next"), Some((Action::Next, None)));
     assert_eq!(parsed("stop --folder /x"), Some((Action::Stop, Some("/x".into()))));
-    for wrong in ["", "start S9", "start --port", "start S1 S2", "next --port 1", "stop --no-app", "begin"] {
+    for wrong in ["", "start S10", "start --port", "start S1 S2", "next --port 1", "stop --no-app", "begin"] {
         assert_eq!(parsed(wrong), None, "{wrong}");
     }
 }
