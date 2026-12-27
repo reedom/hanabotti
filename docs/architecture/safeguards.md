@@ -19,6 +19,8 @@ kusara:
     - web/src/quotes.ts
     - app/Sources/HanabottiCore/AppKey.swift
     - app/Sources/HanabottiCore/PageAction.swift
+    - app/Sources/HanabottiCore/DocumentAddress.swift
+    - app/Sources/Hanabotti/PageMenu.swift
     - app/Sources/Hanabotti/PageWindow.swift
 ---
 
@@ -185,7 +187,7 @@ sequenceDiagram
 - 鍵の要らない操作（タブを開く、連絡を済みにする、「理解した」を付ける、返事を見たと記録する）は、画面が直接サービスに送る。
 - ほかのサイトからの依頼は、`Host`、`Origin`、`Sec-Fetch-Site` と、専用のヘッダーで断る。
 - オーナーが貼った画像は、鍵のある要求でだけ受け取り、中身が PNG か JPEG でなければ断る。画像の中の文はオーナーの言葉とは限らないので、エージェントには資料として読むよう伝える。
-- エージェントの作った図解は、通信もサービスの呼び出しもできない設定（CSP の sandbox）で表示する。
+- エージェントの作った図解は、通信もサービスの呼び出しもできない設定（CSP の sandbox）で表示する。ふだんのブラウザで直接開いたときは、[止まらないもの](#図解をブラウザで開く)がある。
 
 ### 図解からの知らせ
 
@@ -200,6 +202,26 @@ sequenceDiagram
 - 質問の外の図解（会話の返事に付いたもの）でも、届け先は、図解ではなく画面が決める。
 - 引用は、前後の文と、囲んだ中の HTML も含めて、送る前に文字のまま見せる。HTML としては読まず、見えない文字は、`U+200B` のような番号に置き換えて示す。
 - 画面が図解に送るのは、知らせを受け取ったことと、欄を閉じたことだけ。図解は、その間だけ囲んだ枠を出す。
+
+### 図解をブラウザで開く
+
+アプリで図解を右クリックすると出る「ブラウザで開く」は、`/documents/番号/body` を Mac の既定のブラウザで開く（`app/Sources/Hanabotti/PageMenu.swift`）。図解のスクリプトからは開けない。
+
+- 開くのは、オーナーがメニューの項目を押したときだけ。図解の枠からの新しい窓は、これまでどおり断る。
+- どの図解かは、枠の中の文ではなく、WebKit が知らせる枠のアドレスで決める。画像では、画面の側が出している画像のアドレスを使う。
+- 対象を知らせるスクリプトは、ページのスクリプトからは見えない場所（`WKContentWorld`）で動かし、本物の右クリックだけを扱う。
+- アドレスは、このサービスの図解のページと完全に一致するものだけを受け付ける。
+
+`sandbox` と CSP は、ブラウザで開いたときも同じものが効く。違いは次のとおり。Chrome で確かめた。
+
+| 図解のスクリプトがすること | アプリ | ブラウザで直接開いたとき |
+| --- | --- | --- |
+| `fetch`、`sendBeacon`、外の画像 | 止まる | 止まる |
+| 新しい窓を開く | 止まる | 止まる |
+| ページ自身を外のアドレスへ移す | 止まる | **止まらない**。アドレスに入れた文が外へ出る |
+| WebRTC | 止まる。使えないようにしている | **止まらない**。図解が選んだ相手にパケットが届く |
+
+図解が読めるのは、その図解の中身だけ。ほかの図解、hanabotti の画面、ブラウザのほかのページは読めない。
 
 ## 秘密の値の置き場所
 
@@ -217,4 +239,4 @@ sequenceDiagram
 
 ## 関係するファイル
 
-`src/guard.rs`（断る操作）、`src/threads.rs`（レビューの会話を解決済みにする）、`src/pause.rs`（すべて止める、再開する）、`src/linear.rs`（チケットとドキュメントの書き換え）、`src/app_key.rs` と `app/Sources/HanabottiCore/AppKey.swift`（鍵）、`src/server.rs`（依頼の確認）、`src/documents.rs`（図解）、`src/pictures.rs`（オーナーの画像）、`src/config.rs`（設定と Keychain）、`app/Sources/Hanabotti/PageWindow.swift` と `app/Sources/HanabottiCore/PageAction.swift`（画面が頼めること）
+`src/guard.rs`（断る操作）、`src/threads.rs`（レビューの会話を解決済みにする）、`src/pause.rs`（すべて止める、再開する）、`src/linear.rs`（チケットとドキュメントの書き換え）、`src/app_key.rs` と `app/Sources/HanabottiCore/AppKey.swift`（鍵）、`src/server.rs`（依頼の確認）、`src/documents.rs`（図解）、`src/pictures.rs`（オーナーの画像）、`src/config.rs`（設定と Keychain）、`app/Sources/Hanabotti/PageMenu.swift`（右クリックのメニュー）、`app/Sources/Hanabotti/PageWindow.swift` と `app/Sources/HanabottiCore/PageAction.swift`（画面が頼めること）

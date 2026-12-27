@@ -9,6 +9,7 @@ final class PageWindows {
     private var permission: NoticePermission?
     private lazy var main = PageWindow(
         client: client, onLink: { [weak self] in self?.follow($0) },
+        onBrowser: { [weak self] in self?.openInBrowser($0) },
         onNoticeSettings: { [weak self] in self?.onNoticeSettings() },
         onClose: { [weak self] in
             self?.isListClosed = true
@@ -243,10 +244,26 @@ final class PageWindows {
         }
     }
 
+    /// Only after a press in the menu.
+    private func openInBrowser(_ document: DocumentAddress) {
+        guard ServiceClient.place.kind != .beside(.stage) else { return tellThatNothingOpens() }
+        Task {
+            guard let reason = await client.reasonAgainst(document) else {
+                NSWorkspace.shared.open(document.url)
+                return
+            }
+            tell(reason)
+        }
+    }
+
     private func tellThatNothingOpens() {
+        tell("撮影用の hanabotti では、外のリンクを開きません")
+    }
+
+    private func tell(_ text: String) {
         guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "撮影用の hanabotti では、外のリンクを開きません"
+        alert.messageText = text
         alert.beginSheetModal(for: window)
     }
 
@@ -275,6 +292,7 @@ final class PageWindows {
     private func makeTab(_ path: String, key: String) -> PageWindow {
         let page = PageWindow(
             client: client, onLink: { [weak self] in self?.follow($0) },
+            onBrowser: { [weak self] in self?.openInBrowser($0) },
             onNoticeSettings: { [weak self] in self?.onNoticeSettings() },
             onClose: { [weak self] in
                 guard let self, let page = tabs.removeValue(forKey: key)?.page else { return }

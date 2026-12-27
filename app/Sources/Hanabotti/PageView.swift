@@ -5,6 +5,7 @@ import WebKit
 /// front before.
 @MainActor
 final class PageView: WKWebView {
+    var onMenu: (NSMenu) -> Void = { _ in }
     /// The press that also brings the window to the front. It may still turn out to be no more than that.
     private var first: NSEvent?
 
@@ -13,6 +14,11 @@ final class PageView: WKWebView {
         guard let event, event.type == .leftMouseDown, event.modifierFlags.contains(.option) else { return false }
         first = event
         return true
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        onMenu(menu)
     }
 
     override func mouseDown(with event: NSEvent) {

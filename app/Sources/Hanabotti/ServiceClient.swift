@@ -64,6 +64,14 @@ struct ServiceClient {
         return check.isGone(status: status, answer: data)
     }
 
+    /// Why the browser could not show the document. A purged one says so itself.
+    func reasonAgainst(_ document: DocumentAddress) async -> String? {
+        guard let (_, response) = try? await URLSession.shared.data(for: request(document.path)) else {
+            return "hanabotti に接続できないので、ブラウザで開けません"
+        }
+        return (try? check(response)) == nil ? "図解が見つからないので、ブラウザで開けません" : nil
+    }
+
     /// Returns the reason when the service refuses.
     func send(_ action: PageAction, body: Data) async throws -> String? {
         var request = request(action.path)
