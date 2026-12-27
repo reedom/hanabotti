@@ -203,14 +203,15 @@ export const long: Script = {
       await sleep(900);
     };
     await openPull();
-    await real("review", () => sleep(2200));
-    // Leaves out the moment when the page still shows what was there before the push.
-    await page.getByText(/再レビューを頼みました/).first().waitFor({ timeout: PATIENCE });
-    await page.getByRole("button", { name: "もう一度読む" }).click();
-    await page.getByText(/上限を 200 件にした/).first().waitFor({ timeout: PATIENCE });
-    await lookFrom(range, row, 10);
-    await sleep(900);
-    await real("review", () => sleep(3800));
+    await real("review", () => sleep(2000));
+    await wait("review", () => page.getByText(/再レビューを頼みました/).first().waitFor({ timeout: PATIENCE }));
+    await real("review", async () => {
+      await sleep(1300);
+      await press(page.getByRole("button", { name: "もう一度読む" }));
+      await page.getByText(/上限を 200 件にした/).first().waitFor({ timeout: PATIENCE });
+      await lookFrom(range, row, 10);
+      await sleep(2500);
+    });
 
     await page.goto(`${origin}/`);
     await copies.waitFor();

@@ -33,7 +33,7 @@ export const LONG: Scene[] = [
   { name: "route", seconds: 8, caption: "どこまで進んだかが、線で見える" },
   { name: "tickets", seconds: 5.8, caption: "Linear のチケットも、作業に合わせて進む" },
   { name: "time", seconds: 4.6, caption: "何にどれだけかかったかは、時間の図で分かる" },
-  { name: "review", seconds: 12, caption: "GitHub でレビューの指摘が付くと、\nエージェントが直して返信する" },
+  { name: "review", seconds: 13.5, caption: "GitHub でレビューの指摘が付くと、\nエージェントが直して返信する" },
   { name: "draft", seconds: 8.6, caption: "Slack に送る文は、下書きが届く。送るのは自分" },
   { name: "replied", seconds: 8.4, caption: "返事が来ると、エージェントが続きを始める" },
   { name: "reach", seconds: 9.5, caption: "どこまで自動で進めるかは、自分で選ぶ" },
