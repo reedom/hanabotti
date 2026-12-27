@@ -1,0 +1,34 @@
+<!doctype html>
+<h1>ページに分ける前と後</h1>
+<style>
+  .choice { display: flex; gap: 8px; margin: 12px 0; }
+  .choice button { padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+  .choice button[aria-pressed="true"] { border-color: var(--main); color: var(--main); font-weight: 600; }
+  .list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; max-width: 460px; }
+  .list div { display: flex; justify-content: space-between; padding: 7px 14px; border-bottom: 1px solid var(--line); }
+  .pager { display: flex; justify-content: center; gap: 14px; padding: 10px; }
+  .pager b { color: var(--main); }
+</style>
+<div class="choice">
+  <button data-kind="before" aria-pressed="false">いま</button>
+  <button data-kind="after" aria-pressed="true">ページに分けた後</button>
+</div>
+<div class="list">
+  <div><span>見積書 0001</span><span>担当 森</span></div>
+  <div><span>見積書 0002</span><span>担当 青木</span></div>
+  <div><span>見積書 0003</span><span>担当 森</span></div>
+  <p class="pager" id="pager"></p>
+</div>
+<p id="note" class="muted"></p>
+<script>
+  const texts = {
+    before: ["この下に 9,997 件が続く", "開くときに 1 万件すべてを読むので、待たされる。"],
+    after: ["‹ 前へ　<b>1</b>　2　3　…　100　次へ ›", "開くときに読むのは 100 件だけ。続きは、ページを移ったときに読む。"],
+  };
+  const show = (kind) => {
+    [document.getElementById("pager").innerHTML, document.getElementById("note").textContent] = texts[kind];
+    for (const button of document.querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.kind === kind);
+  };
+  for (const button of document.querySelectorAll("button")) button.addEventListener("click", () => show(button.dataset.kind));
+  show("after");
+</script>

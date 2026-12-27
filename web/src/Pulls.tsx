@@ -1,0 +1,285 @@
+import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import type { OnReport } from "./api";
+import { isInApp } from "./bridge";
+import type { PullCard } from "./generated/PullCard";
+import type { Question } from "./generated/Question";
+import type { Step } from "./generated/Step";
+import type { WorkCard } from "./generated/WorkCard";
+import { Changes } from "./PullChanges";
+import { changesUrl } from "./changes";
+import { useSteadyPlace } from "./keptPlace";
+import { ago, endOf, pullLabels, pullUrl, STEP_NAMES, STEPS } from "./labels";
+import { Linked, LinksOf } from "./Linked";
+import { changedOn } from "./projects";
+import { clock, repoColor } from "./PullRow";
+import {
+  choicesOf, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, isGoing, keyOf, marksOf, nearest, notesOf, troublesOf, wordsOf,
+} from "./pullRows";
+import { reachOptions, ReachOfLater, Segments } from "./ReachPicker";
+import { rangeText } from "./route";
+import { MarkShape, StepMark } from "./StepMark";
+import { Asking, isRowPress } from "./TicketList";
+import { type Ranges, useRanges } from "./useRanges";
+
+const GROUP_NAMES: Record<GroupKind, string> = { going: "進行中", today: "今日済んだ", yesterday: "昨日済んだ", earlier: "それより前" };
+/** Above the marks. */
+const SHORT_NAMES: Record<Step, string> = { pull: "PR", merge: "マージ", dev: "dev", qa: "QA" };
+
+const saidText = (reach: Step) => `${STEP_NAMES[reach]}まで自動で進めるようにした`;
+
+/** The focus goes to `home` when the button goes away. */
+function GoBack({ onPress, home }: { onPress: () => void; home: () => HTMLElement | null | undefined }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => () => {
+    if (button.current !== null && document.activeElement === button.current) home()?.focus({ preventScroll: true });
+  }, []);
+  return <button ref={button} type="button" className="plain" onClick={onPress}>元に戻す</button>;
+}
+
+/** How far the later pull requests of a build go, and a button that lets the going ones go as far. */
+export function ReachOfBuild({ build, ranges, onError }: { build: WorkCard; ranges: Ranges; onError: OnReport }) {
+  const box = useRef<HTMLDivElement>(null);
+  const reach = build.about.reach;
+  const going = ranges.pulls.filter((pull) => isGoing(pull) && (ranges.heldIn(pull) ?? "going") === "going" && choicesOf(pull).length > 0);
+  const { said } = ranges;
+  if (reach === null) return null;
+  return (
+    <div ref={box}>
+      <ReachOfLater build={build} onError={onError}>
+        {(wish) => said?.row === null && said.reach === wish ? (
+          <span className="same">
+            進行中の {said.from.size} 件を、{STEP_NAMES[said.reach]}までにした{" "}
+            {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => box.current?.querySelector<HTMLElement>("[aria-pressed=true]")} />}
+          </span>
+        ) : going.length > 0 && (
+          // Its place is kept, so that no row moves when it shows.
+          <button type="button" className="plain same" data-shown={going.some((pull) => nearest(pull, wish) !== pull.reach)} onClick={() => ranges.change(going.map((pull) => ({ pull, reach: nearest(pull, wish) })), wish, null)}>
+            進行中の {going.length} 件も同じにする
+          </button>
+        )}
+      </ReachOfLater>
+    </div>
+  );
+}
+
+/** The same where no list of the pull requests shows. */
+export function ReachOfStart({ build, onError }: { build: WorkCard; onError: OnReport }) {
+  const ranges = useRanges(build.pulls, () => undefined, onError);
+  return <ReachOfBuild build={build} ranges={ranges} onError={onError} />;
+}
+
+const HEADS = <span className="step-heads" aria-hidden="true">{STEPS.map((step) => <span key={step}>{SHORT_NAMES[step]}</span>)}</span>;
+
+/** The marks of the steps on one line, and behind them how far it goes by itself. */
+function Track({ pull, questions, hasRange, isEnded, onPick }: { pull: PullCard; questions: Question[]; hasRange: boolean; isEnded: boolean; onPick: ((step: Step) => void) | null }) {
+  const marks = marksOf(pull, questions).map((mark) => (isEnded && mark.kind === "run" ? { ...mark, kind: "wait" as const, name: `${STEP_NAMES[mark.step]}: まだ` } : mark));
+  const choices = onPick ? choicesOf(pull) : [];
+  const style = { "--all": marks.length - 1, "--done": STEPS.indexOf(pull.done), "--reach": STEPS.indexOf(pull.reach) } as CSSProperties;
+  return (
+    <div className="step-track" style={style}>
+      {hasRange && <i className="range" />}
+      {marks.map((mark) => (
+        <StepMark
+          key={mark.step}
+          mark={mark}
+          isEnd={mark.step === pull.reach}
+          isDone={mark.step === pull.done}
+          onPick={onPick && mark.result === null && choices.includes(mark.step) ? () => onPick(mark.step) : null}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Details({ pull, asked, isStuck, isEnded, now, children, onPick }: { pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; /** What the page says about a change. */ children: ReactNode; onPick: ((step: Step) => void) | null }) {
+  const end = endOf(pull);
+  const isOpen = pull.state === "open";
+  const failed = isOpen ? pull.checks.filter(({ state }) => state === "failed") : [];
+  const choices = choicesOf(pull);
+  const states = [
+    ...(isOpen && !isEnded ? [...troublesOf(pull), ...notesOf({ ...pull, doing: "" }, clock)] : [...pullLabels(pull).map(({ text }) => text), end?.text, ...(isEnded ? [] : notesOf({ ...pull, doing: "" }, clock))]),
+    end?.note,
+    isOpen && !isEnded && pull.checked_at !== null && pull.last !== "qa" && `設定により、自動では${STEP_NAMES[pull.last]}までしか進まない`,
+  ].filter((text) => typeof text === "string");
+  return (
+    <div className="pull-details">
+      {onPick && choices.length > 0 ? (
+        <p className="pull-range">
+          自動で進む範囲 <Segments name="自動で進む範囲" options={reachOptions(choices)} value={pull.reach} onPick={onPick} /> {children}
+        </p>
+      ) : !isEnded && isGoing(pull) && <p>{rangeText(pull)}</p>}
+      <dl>
+        {isOpen && !isEnded && pull.needs_user && (
+          <><dt>止まっている</dt><dd>{isStuck ? "2 回直しても通らず、回答待ち" : "エージェントは止まっている。あなたが確認中"}</dd></>
+        )}
+        {asked && <><dt>回答待ち</dt><dd><a href={`#question-${asked.id}`}><Linked text={asked.title} isPlain /></a></dd></>}
+        {pull.results.map((result) => (
+          <div key={result.step}>
+            <dt>{STEP_NAMES[result.step]}</dt>
+            <dd>
+              <b data-tone={result.is_ok ? undefined : "bad"}>{wordsOf(result)}</b>
+              <p><Linked text={result.text} /></p>
+              {result.unchecked !== null && <p><b>確かめていない点:</b> <Linked text={result.unchecked} /></p>}
+            </dd>
+          </div>
+        ))}
+        {failed.length > 0 && (
+          <>
+            <dt>失敗したチェック</dt>
+            <dd>
+              <ul>
+                {failed.map((check, index) => (
+                  <li key={index}>
+                    {check.url.startsWith("https://github.com/") ? <a href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : check.name}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
+        <dt>状態</dt>
+        <dd>{states.map((text) => <p key={text}><Linked text={text} /></p>)}</dd>
+        {pull.doing && (
+          <><dt>最後の記録</dt><dd><Linked text={pull.doing} />{pull.doing_at !== null && <> <time className="muted">{ago(pull.doing_at, now)}</time></>}</dd></>
+        )}
+      </dl>
+      <section aria-label="何が変わったか">
+        <h3>何が変わったか <a href={changesUrl(pull)} target="_blank" rel="noreferrer">広い画面で開く</a></h3>
+        <Changes pull={pull} latest={pull.head} />
+      </section>
+    </div>
+  );
+}
+
+/** What stands before the colon of a title says little. */
+const TITLE = /^([a-z]+(?:\([^)]*\))?!?:)\s*(.+)$/;
+
+function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, ranges, onToggle }: { pull: PullCard; kind: GroupKind; questions: Question[]; hasRepo: boolean; isOpen: boolean; isEnded: boolean; now: number; ranges: Ranges; onToggle: () => void }) {
+  const opener = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const key = keyOf(pull);
+  const own = questions.filter(({ state, pull: about }) => state === "open" && about?.repo === pull.repo && about.number === pull.number);
+  const [asked] = own;
+  const [, label, rest] = TITLE.exec(pull.title) ?? [null, null, pull.title];
+  const at = kind === "going" ? pull.doing_at : endedAt(pull);
+  const time = at === null ? null : kind === "going" ? ago(at, now) : kind === "earlier" ? changedOn(at, now) : clock(at);
+  const isChangeable = isInApp() && !isEnded;
+  const pick = (reach: Step) => ranges.change([{ pull, reach }], reach, key);
+  const said = ranges.said?.row === key && (
+    <span className="said">
+      {saidText(ranges.said.reach)} {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => opener.current} />}
+    </span>
+  );
+  const troubles = troublesOf(pull);
+  return (
+    <li data-key={key} data-part={`PR ${key}`} data-kind={kind} data-open={isOpen}>
+      {/* The keys reach the button in it. */}
+      <div className="pull-line" onClick={(event) => isRowPress(event) && onToggle()}>
+        <button ref={opener} type="button" className="opener" aria-expanded={isOpen} aria-controls={isOpen ? id : undefined} aria-label={`#${pull.number} の詳細`} onClick={onToggle} />
+        <a className="number" href={pullUrl(pull)} target="_blank" rel="noreferrer">#{pull.number}</a>
+        <span className="pull-name">
+          {hasRepo && <span className="repo" data-color={repoColor(pull.repo)} title={pull.repo}>{pull.repo.split("/")[1]}</span>}
+          <LinksOf pull={pull}>
+            {pull.ticket !== null && !pull.title.includes(pull.ticket) && <span className="of-ticket"><Linked text={pull.ticket} /> </span>}
+            {label && <small>{label} </small>}
+            <Linked text={rest ?? ""} />
+          </LinksOf>
+          {pull.state === "closed" && <small> クローズ</small>}
+        </span>
+        {at !== null && <time dateTime={new Date(at).toISOString()}>{time}</time>}
+        <Track pull={pull} questions={questions} hasRange={kind === "going" && !isEnded} isEnded={isEnded} onPick={isChangeable && kind === "going" ? pick : null} />
+        {kind === "going" && (
+          <p className="pull-now">
+            {said}
+            {asked && <Asking question={asked.id} />}
+            {!asked && !isEnded && pull.state === "open" && pull.needs_user && <span className="mark waiting">あなたが確認中</span>}
+            {troubles.length > 0 && <b data-tone="bad">{troubles.join("、")}</b>}
+            <span>{(isEnded ? [pull.doing] : notesOf(pull, clock)).map((note) => note.replace(/。$/, "")).join("。")}</span>
+          </p>
+        )}
+      </div>
+      {isOpen && (
+        <div id={id}>
+          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} onPick={isChangeable ? pick : null}>
+            {kind !== "going" && said}
+          </Details>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const KEYS = [["ok", "済み・問題なし"], ["part", "問題なし、確かめていない点あり"], ["none", "環境では確かめていない"], ["bad", "不具合"], ["run", "いま進んでいる"]] as const;
+
+/** The pull requests of a project and its build, and how far they go. */
+export function Pulls({ work, build, questions, isEnded, now, onError }: { work: WorkCard; build: WorkCard | undefined; questions: Question[]; isEnded: boolean; now: number; onError: OnReport }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [words, setWords] = useState("");
+  const [isOnlyDoubtful, setIsOnlyDoubtful] = useState(false);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  /** Null until the user presses it. */
+  const [isOldOpen, setIsOldOpen] = useState<boolean | null>(null);
+  const actual = [...(build?.pulls ?? []), ...(build === work ? [] : work.pulls)];
+  const ranges = useRanges(actual, (pull) => groups.find((group) => group.pulls.some((one) => keyOf(one) === keyOf(pull)))?.kind, onError);
+  const { pulls, said } = ranges;
+  const groups = groupsOf(pulls, ranges.heldIn, now);
+  const isFiltering = isOnlyDoubtful || words.trim() !== "";
+  const shown = groups
+    .map((group) => ({ ...group, pulls: group.pulls.filter((pull) => (!isOnlyDoubtful || isDoubtful(pull)) && isFound(pull, words.trim())) }))
+    .filter((group) => group.pulls.length > 0);
+  const hasRepo = new Set(pulls.map(({ repo }) => repo)).size > 1;
+
+  useSteadyPlace(list, "li[data-key]");
+
+  const toggle = (key: string) =>
+    setOpen((before) => {
+      const next = new Set(before);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  return (
+    <>
+      {isEnded && <p>PR の状態は、終えたときのもの。いまの状態は GitHub で確かめる</p>}
+      {build && !isEnded && <ReachOfBuild build={build} ranges={ranges} onError={onError} />}
+      <p className="hidden" role="status">{said && (said.row === null ? `進行中の ${said.from.size} 件を、${STEP_NAMES[said.reach]}までにした` : saidText(said.reach))}</p>
+      {pulls.length > 1 && (
+        <div className="pull-tools">
+          <Segments
+            name="出す PR"
+            options={[{ value: "all", text: `すべて ${pulls.length}` }, { value: "doubtful", text: `気になる点あり ${pulls.filter(isDoubtful).length}` }]}
+            value={isOnlyDoubtful ? "doubtful" : "all"}
+            onPick={(value) => setIsOnlyDoubtful(value === "doubtful")}
+          />
+          <input className="find" type="search" aria-label="題や番号で絞り込む" placeholder="題や番号で絞り込む" value={words} onChange={(event) => setWords(event.target.value)} />
+        </div>
+      )}
+      <div ref={list} className="pull-list">
+        {shown.length === 0 && <p className="muted">見つからない</p>}
+        {shown.map((group, index) => {
+          const isFoldable = group.kind === "earlier" && !isFiltering;
+          const isShown = !isFoldable || (isOldOpen ?? groups.length === 1);
+          const name = <><span className="name">{group.kind === "going" && isEnded ? "済んでいないもの" : GROUP_NAMES[group.kind]}</span> <span className="muted">{group.pulls.length} 件</span></>;
+          return (
+            <section key={group.kind}>
+              <div className="pull-group">
+                <h3>{isFoldable ? <button type="button" aria-expanded={isShown} onClick={() => setIsOldOpen(!isShown)}>{name}</button> : name}</h3>
+                {index === 0 && isShown && HEADS}
+              </div>
+              {isShown && (
+                <ul>
+                  {group.pulls.map((pull) => (
+                    <Row key={keyOf(pull)} pull={pull} kind={group.kind} questions={questions} hasRepo={hasRepo} isOpen={open.has(keyOf(pull))} isEnded={isEnded} now={now} ranges={ranges} onToggle={() => toggle(keyOf(pull))} />
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      <p className="pull-keys">
+        {!isEnded && <span><i />自動で進む範囲</span>}
+        {KEYS.map(([kind, text]) => <span key={kind}><MarkShape kind={kind} />{text}</span>)}
+      </p>
+    </>
+  );
+}

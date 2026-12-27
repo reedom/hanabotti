@@ -1,0 +1,14 @@
+{
+  "display_information": { "name": "hanabotti" },
+  "oauth_config": {
+    "scopes": {
+      "user": ["im:history", "mpim:history", "channels:history", "groups:history", "users:read", "search:read", "chat:write"]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "user_events": ["message.im", "message.mpim", "message.channels", "message.groups"]
+    },
+    "socket_mode_enabled": true
+  }
+}

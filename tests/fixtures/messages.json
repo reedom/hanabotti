@@ -1,0 +1,691 @@
+{
+ "github_review_request": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "<@U_HANAKO> requested your review on Add cart (DEMO-1) (acme/shop#12)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> requested your review on <https://github.com/acme/shop/pull/12|Add cart (DEMO-1) (acme/shop#12)>",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_review_request_double_space": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "<@U_HANAKO> requested your  review on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> requested your  review on [shop#12] <https://github.com/acme/shop/pull/12|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_review_request_struck": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "~_<@U_HANAKO> requested your  review on [shop#12] Add cart (DEMO-1)_~",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "~_<@U_HANAKO> requested your  review on [shop#12] <https://github.com/acme/shop/pull/12|Add cart (DEMO-1)>_~",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_team_review_request": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.2",
+  "bot_id": "B_GITHUB",
+  "text": "<@U_HANAKO> requested your team's review on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> requested your team's review on [shop#12] <https://github.com/acme/shop/pull/12|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_human_comment": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "<@U_HANAKO> commented on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> commented on [shop#12] <https://github.com/acme/shop/pull/12#issuecomment-1|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "ここは意図どおりですか",
+    "text": "ここは意図どおりですか",
+    "mrkdwn_in": [
+     "text"
+    ]
+   }
+  ]
+ },
+ "github_human_mention": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "hanako mentioned you in [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "hanako mentioned you in [shop#12] <https://github.com/acme/shop/pull/12#issuecomment-2|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "@taro 見てください",
+    "text": "@taro 見てください",
+    "mrkdwn_in": [
+     "text"
+    ]
+   }
+  ]
+ },
+ "github_human_changes": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "hanako requested changes on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "hanako requested changes on [shop#12] <https://github.com/acme/shop/pull/12|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_human_approved": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "hanako approved [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "hanako approved [shop#12] <https://github.com/acme/shop/pull/12|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_actions_comment": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "github-actions[bot] commented on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "github-actions[bot] commented on [shop#12] <https://github.com/acme/shop/pull/12#issuecomment-3|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "*Kubernetes Plan*",
+    "text": "*Kubernetes Plan*",
+    "mrkdwn_in": [
+     "text"
+    ]
+   }
+  ]
+ },
+ "github_linear_bot_comment": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "linear-code[bot] commented on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "linear-code[bot] commented on [shop#12] <https://github.com/acme/shop/pull/12#issuecomment-4|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "link",
+    "text": "link",
+    "mrkdwn_in": [
+     "text"
+    ]
+   }
+  ]
+ },
+ "github_ai_review": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "ai-reviewer commented on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "ai-reviewer commented on [shop#12] <https://github.com/acme/shop/pull/12#pullrequestreview-5|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "LGTM",
+    "text": "LGTM",
+    "mrkdwn_in": [
+     "text"
+    ]
+   }
+  ]
+ },
+ "github_other_bot": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "devops[bot] commented on [shop#12] Add cart (DEMO-1)",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "devops[bot] commented on [shop#12] <https://github.com/acme/shop/pull/12#issuecomment-6|Add cart (DEMO-1)>",
+     "verbatim": false
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "done",
+    "text": "done",
+    "mrkdwn_in": [
+     "text"
+    ]
+   }
+  ]
+ },
+ "github_comment_quoting_a_request": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "hanako approved [shop#12] Say requested your review on in the title",
+  "metadata": {
+   "event_type": "github_notification"
+  },
+  "blocks": [
+   {
+    "type": "section",
+    "block_id": "a",
+    "text": {
+     "type": "mrkdwn",
+     "text": "hanako approved [shop#12] <https://github.com/acme/shop/pull/12|Say requested your review on in the title>",
+     "verbatim": false
+    }
+   }
+  ]
+ },
+ "github_reminder_assigned": {
+  "user": "U_GITHUB",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "*Reviews assigned to you on acme/shop*\n\n[shop#12] <https://github.com/acme/shop/pull/12|Add cart (DEMO-1)> (_hanako_)"
+ },
+ "github_reminder_tail": {
+  "user": "U_GITHUB",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": " _4 hours stale · 6 days old ·_ Waiting on _<@U_SELF>_ <https://github.com/settings/reminders/acme|Manage reminder>"
+ },
+ "github_unknown": {
+  "user": "U_GITHUB",
+  "ts": "1.1",
+  "bot_id": "B_GITHUB",
+  "text": "something new happened"
+ },
+ "linear_comment": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_LINEAR",
+  "text": "Hanako Test commented on DEMO-1 Add cart",
+  "blocks": [
+   {
+    "type": "rich_text",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "user",
+        "user_id": "U_HANAKO"
+       },
+       {
+        "type": "text",
+        "text": " commented on "
+       },
+       {
+        "type": "link",
+        "url": "https://linear.app/acme/issue/DEMO-1/add-cart#comment-1",
+        "text": "DEMO-1 Add cart"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "A でお願いします"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "actions",
+    "elements": [
+     {
+      "type": "button",
+      "text": {
+       "type": "plain_text",
+       "text": "Reply"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "linear_done": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "130.1",
+  "bot_id": "B_LINEAR",
+  "text": "Hanako Test changed issue status to Done",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": ":white_check_mark:  <@U_HANAKO> changed issue status to *Done*"
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "color": "#5e6ad2",
+    "fallback": "DEMO-1 Add cart",
+    "blocks": [
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "<https://linear.app/acme/issue/DEMO-1/add-cart|DEMO-1 Add cart>"
+      }
+     },
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "*Assignee*  Taro"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "linear_in_progress": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "130.1",
+  "bot_id": "B_LINEAR",
+  "text": "Hanako Test changed issue status to In Progress",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> changed issue status to *In Progress*"
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "color": "#5e6ad2",
+    "fallback": "DEMO-1 Add cart",
+    "blocks": [
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "<https://linear.app/acme/issue/DEMO-1/add-cart|DEMO-1 Add cart>"
+      }
+     },
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "*Assignee*  Taro"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "linear_assigned": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_LINEAR",
+  "text": "Hanako Test assigned DEMO-1 to you",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> assigned you"
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "color": "#5e6ad2",
+    "fallback": "DEMO-1 Add cart",
+    "blocks": [
+     {
+      "type": "section",
+      "text": {
+       "type": "mrkdwn",
+       "text": "<https://linear.app/acme/issue/DEMO-1/add-cart|DEMO-1 Add cart>"
+      }
+     },
+     {
+      "type": "context",
+      "elements": [
+       {
+        "type": "mrkdwn",
+        "text": "*Assignee*  Taro"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "linear_mention": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_LINEAR",
+  "text": "Hanako Test mentioned you in DEMO-1 Add cart",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> mentioned you in <https://linear.app/acme/issue/DEMO-1/add-cart|DEMO-1 Add cart>"
+    }
+   }
+  ]
+ },
+ "linear_blocking": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_LINEAR",
+  "text": "Hanako Test has marked DEMO-1 Add cart as blocking DEMO-2 Pay",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<@U_HANAKO> has marked DEMO-1 as blocking DEMO-2"
+    }
+   }
+  ],
+  "attachments": [
+   {
+    "id": 1,
+    "fallback": "[no preview available]",
+    "blocks": [
+     {
+      "type": "section",
+      "fields": [
+       {
+        "type": "mrkdwn",
+        "text": "*Your Issue:*\n<https://linear.app/acme/issue/DEMO-1/add-cart|DEMO-1 Add cart>"
+       },
+       {
+        "type": "mrkdwn",
+        "text": "*Blocked Issue:*\n<https://linear.app/acme/issue/DEMO-2/pay|DEMO-2 Pay>"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "linear_unblocked": {
+  "user": "U_LINEAR",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_LINEAR",
+  "text": "DEMO-1 Add cart is no longer blocked by DEMO-2 Pay",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "<https://linear.app/acme/issue/DEMO-1/add-cart|DEMO-1 Add cart> is no longer blocked by <https://linear.app/acme/issue/DEMO-2/pay|DEMO-2 Pay>"
+    }
+   }
+  ]
+ },
+ "slack_human_dm": {
+  "user": "U_HANAKO",
+  "ts": "100.1",
+  "text": "今いいですか"
+ },
+ "slack_threaded_dm": {
+  "user": "U_HANAKO",
+  "ts": "101.1",
+  "thread_ts": "100.1",
+  "text": "続きです"
+ },
+ "slack_own_dm": {
+  "user": "U_SELF",
+  "ts": "102.1",
+  "text": "はい"
+ },
+ "slack_app_dm": {
+  "user": "U_APP",
+  "bot_id": "B_APP",
+  "ts": "100.1",
+  "text": "リマインダー"
+ },
+ "slack_mention": {
+  "user": "U_HANAKO",
+  "ts": "100.1",
+  "text": "<@U_SELF> 確認お願いします"
+ },
+ "slack_own_thread_reply": {
+  "user": "U_SELF",
+  "ts": "103.1",
+  "thread_ts": "100.1",
+  "text": "見ました"
+ },
+ "slack_here": {
+  "user": "U_HANAKO",
+  "ts": "100.1",
+  "text": "<!here> 停止します"
+ },
+ "slack_plain": {
+  "user": "U_HANAKO",
+  "ts": "100.1",
+  "text": "おはようございます"
+ },
+ "slack_partly_struck": {
+  "user": "U_HANAKO",
+  "ts": "100.1",
+  "text": "~旧~ 新しい案"
+ },
+ "slack_search_match": {
+  "channel": {
+   "id": "C1",
+   "is_im": false,
+   "is_mpim": false,
+   "is_channel": true
+  },
+  "user": "U_HANAKO",
+  "username": "hanako",
+  "ts": "101.1",
+  "text": "<@U_SELF> どうですか",
+  "permalink": "https://acme.slack.com/archives/C1/p1011?thread_ts=100.1&cid=C1"
+ },
+ "github_issue_mention": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "hanako mentioned you in [shop#7] Cart",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "hanako mentioned you in [shop#7] <https://github.com/acme/shop/issues/7#issuecomment-1|Cart>"
+    }
+   }
+  ]
+ },
+ "github_discussion_comment": {
+  "user": "U_GITHUB",
+  "type": "message",
+  "ts": "100.1",
+  "bot_id": "B_GITHUB",
+  "text": "hanako commented on [shop#8] Cart",
+  "blocks": [
+   {
+    "type": "section",
+    "text": {
+     "type": "mrkdwn",
+     "text": "hanako commented on [shop#8] <https://github.com/acme/shop/discussions/8#discussioncomment-1|Cart>"
+    }
+   }
+  ]
+ }
+}

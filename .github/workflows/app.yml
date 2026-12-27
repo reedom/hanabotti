@@ -1,0 +1,26 @@
+name: App
+
+# macOS costs ten times as much as Linux, so this runs only for changes that need it.
+on:
+  pull_request:
+    paths:
+      - app/**
+      - .github/workflows/app.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Swift
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift test --package-path app

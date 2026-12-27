@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v kusara >/dev/null 2>&1 && kusara hook postedit || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v kusara >/dev/null 2>&1 && kusara hook stop --note 'docs/kinds.md' || true"
+          }
+        ]
+      }
+    ]
+  }
+}

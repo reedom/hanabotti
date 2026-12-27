@@ -1,0 +1,3 @@
+[env]
+# `cargo test` writes the types of the API here.
+TS_RS_EXPORT_DIR = { value = "web/src/generated", relative = true }

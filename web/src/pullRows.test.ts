@@ -1,0 +1,72 @@
+import { expect, test } from "vitest";
+import type { PullCard } from "./generated/PullCard";
+import type { StepResult } from "./generated/StepResult";
+import { canReturn, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, marksOf, nearest, notesOf, troublesOf } from "./pullRows";
+
+const NOW = new Date(2026, 11, 26, 12, 0).getTime();
+const HOUR = 3_600_000;
+
+const pull = (number: number, changes: Partial<PullCard> = {}): PullCard => ({
+  repo: "acme/app", number, ticket: null, title: `feat: list ${number}`, state: "open", checks: [], is_conflicting: false, review: null,
+  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false,
+  after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: number, head: null, ...changes,
+});
+const result = (changes: Partial<StepResult> = {}): StepResult => ({ step: "dev", is_ok: true, is_checked: true, text: "", unchecked: null, at: NOW, ...changes });
+const ended = (number: number, at: number | null, changes: Partial<PullCard> = {}) => pull(number, { state: "merged", done: "merge", reach: "merge", left: [], ended_at: at, ...changes });
+const numbers = (pulls: PullCard[], heldIn: (pull: PullCard) => GroupKind | undefined = () => undefined) =>
+  Object.fromEntries(groupsOf(pulls, heldIn, NOW).map((group) => [group.kind, group.pulls.map(({ number }) => number)]));
+
+test("groups put what goes on first and leave out empty ones", () => {
+  const pulls = [
+    ended(1, null), ended(2, NOW - 72 * HOUR), ended(3, NOW - 24 * HOUR), ended(4, NOW - 2 * HOUR), ended(5, NOW - HOUR),
+    pull(6, { reach: "pull", left: ["merge"] }), pull(7, { state: "merged", done: "merge" }), pull(8, { state: "closed", ended_at: NOW }),
+  ];
+  expect(numbers(pulls)).toEqual({ going: [7, 6], today: [8, 5, 4], yesterday: [3], earlier: [2, 1] });
+  expect(numbers([ended(1, NOW)])).toEqual({ today: [1] });
+});
+
+test("something broken goes on although it is at the end of its range", () => {
+  expect(numbers([ended(1, NOW, { results: [result({ is_ok: false })] })])).toEqual({ going: [1] });
+});
+
+test("the last check is the end, and a held row stays", () => {
+  expect(endedAt(ended(1, NOW - 48 * HOUR, { results: [result()] }))).toBe(NOW);
+  expect(numbers([ended(1, NOW)], () => "going")).toEqual({ going: [1] });
+});
+
+test("only defects and open points are doubtful", () => {
+  const doubtful = (changes: Partial<StepResult>) => isDoubtful(pull(1, { results: [result(changes)] }));
+  expect([doubtful({}), doubtful({ is_checked: false }), doubtful({ unchecked: "Offline" }), doubtful({ is_ok: false })]).toEqual([false, false, true, true]);
+});
+
+test("words find the title and the number", () => {
+  expect([isFound(pull(12), "#12"), isFound(pull(12), "LIST feat"), isFound(pull(12), "13"), isFound(pull(12), "")]).toEqual([true, true, false, true]);
+});
+
+test("each step has a mark, and one that does not exist has none", () => {
+  const kinds = (one: PullCard) => marksOf(one, []).map(({ kind }) => kind);
+  const merged = pull(1, { state: "merged", done: "merge" });
+  expect(kinds(merged)).toEqual(["ok", "ok", "run", "wait"]);
+  expect(kinds({ ...merged, last: "dev", results: [result({ is_ok: false })] })).toEqual(["ok", "ok", "bad"]);
+  const done = pull(1, { state: "merged", done: "qa", left: [], results: [result({ unchecked: "Offline" }), result({ step: "qa", is_checked: false })] });
+  expect(kinds(done)).toEqual(["ok", "ok", "part", "none"]);
+  expect(marksOf(done, [])[3]?.name).toBe("QA 確認: 環境では確かめていない");
+  expect(kinds(pull(1, { state: "closed" }))).toEqual(["ok", "wait", "wait", "wait"]);
+});
+
+test("a wish for all goes as far as each one can", () => {
+  expect(nearest(pull(1, { last: "dev" }), "qa")).toBe("dev");
+  expect(nearest(pull(1, { state: "merged", done: "dev" }), "pull")).toBe("dev");
+  expect(nearest(pull(1), "merge")).toBe("merge");
+});
+
+test("what has begun cannot be taken back", () => {
+  expect([canReturn(pull(1), "pull"), canReturn(pull(1, { state: "merged", done: "merge" }), "pull")]).toEqual([true, false]);
+});
+
+test("the second line keeps what is known", () => {
+  const clock = () => "12:30";
+  const waiting = pull(1, { doing: "Waiting", review: "CHANGES_REQUESTED", merge_block: "stacked", after: ["acme/app#9"], wake_at: 1, checks: [{ name: "a", state: "failed", url: "" }, { name: "b", state: "running", url: "" }] });
+  expect(notesOf(waiting, clock)).toEqual(["レビューで修正の依頼", "Waiting", "stack の PR なので、自動ではマージしない", "先に acme/app#9 をマージする", "エージェントが 12:30 にもう一度見る"]);
+  expect(troublesOf({ ...waiting, is_conflicting: true, results: [result({ is_ok: false })] })).toEqual(["CI 失敗 1・残り 1 は実行中", "main と衝突", "dev で不具合"]);
+});

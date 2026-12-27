@@ -1,0 +1,21 @@
+{
+  "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }],
+  "PreToolUse": [
+    {
+      "matcher": "AskUserQuestion",
+      "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }]
+    }
+  ],
+  "PostToolUse": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }],
+  "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }],
+  "Stop": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }],
+  "StopFailure": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }],
+  "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }],
+  "Notification": [
+    {
+      "matcher": "elicitation_dialog",
+      "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }]
+    }
+  ],
+  "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/hanabotti hook", "async": true }] }]
+}
