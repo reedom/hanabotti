@@ -37,7 +37,7 @@ Slack と Linear は省ける。GitHub だけで使うなら、手順 4 と 5 �
    ignored_actors = ["github-actions[bot]"]   # 省くと空
    ai_reviewers = []                          # 省くと空
    linear_workspace = "example"          # linear.app/ の次の名前。省くとチケットがリンクにならない
-   terminal = "rex"                      # エージェントのタブを開くアプリ: rex, orca, cmux。省くと rex
+   terminal = "rex"                      # エージェントのタブを開くアプリ: rex, orca, cmux, tmux。省くと rex
    # orca_folder = "/Users/you/agents"   # terminal が orca のときだけ要る
 
    # 省くと、登録した PR は QA 環境での確認まで自動で進む
@@ -62,7 +62,7 @@ Mac アプリは、起動し直すと、窓の位置と大きさ、全画面、�
 
 ### Rex の代わりに Orca を使う
 
-エージェントのタブは、Rex、Orca、cmux のどれか 1 つに開く。仕事ごとには選べない。この文書で Rex のタブと書いてある所は、Orca を選ぶと Orca のタブになる。
+エージェントのタブは、Rex、Orca、cmux、tmux のどれか 1 つに開く。仕事ごとには選べない。この文書で Rex のタブと書いてある所は、Orca を選ぶと Orca のタブになる。
 
 1. Orca は、登録したフォルダの中にしかタブを開けない。総合コンシェルジュのためのフォルダを 1 つ決めて、自分で登録する。空のフォルダでよい。
 
@@ -97,11 +97,30 @@ Mac アプリは、起動し直すと、窓の位置と大きさ、全画面、�
 - hanabotti のエージェントでは、cmux と Claude Code の連携が切れる。cmux のサイドバーに Claude Code の状態は出ない。連携があると、cmux もエージェントを再開するので、2 つ目が動いてしまう。
 - cmux を起動し直した後にタブが見つからないときは、前の Claude Code が終わっていれば、次の連絡から新しいタブで開く。cmux が前のタブをシェルだけの状態で戻したときは、エージェントが反応していないと出る。そのタブを閉じると、新しいタブで開く。cmux の再起動の前後は、まだ本物で確かめていない。
 
+### iTerm2 などで tmux を使う
+
+tmux は、iTerm2 やターミナルなどの端末アプリの中で動く。Rex、Orca、cmux を使わない人は、これを選ぶ。
+
+1. tmux 3.2 以降を入れる。
+
+   ```sh
+   brew install tmux
+   ```
+
+2. 動いているエージェントがいないことを確かめ、設定ファイルに `terminal = "tmux"` を書く。`tmux` が `/opt/homebrew/bin/tmux` に無ければ、`tmux_path` も書く。
+3. Orca の手順 3 と同じ命令で、サービスを起動し直す。
+4. エージェントが動き始めたら、画面の「tmux で開く」を押す。tmux につながった端末アプリが無ければ、つなぐ命令が画面の下に出る。コピーして、iTerm2 で実行する。
+
+- 案件ごとに、`hanabotti-` で始まる名前のセッションが 1 つできる。ふだん使う tmux のサーバーに作り、ほかのセッションと tmux の設定には触れない。
+- 一度つなげば、「開く」を押すたびに、最後に使った端末アプリの中でエージェントのタブに切り替わる。アプリの窓は前に出ないので、自分で切り替える。
+- copy mode で読み返している間と、`synchronize-panes` を使っている間は、hanabotti はエージェントに連絡を送らずに待つ。
+- tmux のサーバーを止めると、中のエージェントも止まる。次の連絡から、新しいタブで続ける。
+
 どの端末でも守る決まりは [エージェントのタブを置く端末](docs/architecture/terminals.md) にある。
 
 ### お試し用を動かす
 
-ふだんの hanabotti を Rex で動かしたまま、Orca や cmux で動く「お試し用」を別に動かせる。記録、設定、ポート、アプリが別なので、ふだんのものは変わらない。中のエージェントは本物の Claude Code で、使用量は増える。GitHub、Slack、Linear には書き込まない。
+ふだんの hanabotti を Rex で動かしたまま、Orca、cmux、tmux で動く「お試し用」を別に動かせる。記録、設定、ポート、アプリが別なので、ふだんのものは変わらない。中のエージェントは本物の Claude Code で、使用量は増える。GitHub、Slack、Linear には書き込まない。
 
 Orca で試す手順。
 
@@ -141,7 +160,7 @@ Orca で試す手順。
 - 記録は残り、次の `hanabotti trial start` は続きから始まる。空からやり直すときは `--fresh` を付ける。
 - 初めて開いたとき、macOS がお試し用のアプリの通知を許すかを聞く。
 - タブを自分で閉じた後の `trial stop` は、終わったと確かめられずに失敗することがある。残りのタブも閉じてから `hanabotti trial stop --closed` を実行する。
-- cmux と Rex でも同じ。`--terminal cmux` か `--terminal rex` にし、`--folder` には総合コンシェルジュを動かすフォルダを書く。
+- cmux、tmux、Rex でも同じ。`--terminal cmux`、`--terminal tmux`、`--terminal rex` のどれかにし、`--folder` には総合コンシェルジュを動かすフォルダを書く。
 - 試せないこと: Slack の受信、文面の送信、自動マージ、PR の作成、ふだんの案件や会話の続き。
 - エージェントが `curl` やスクリプトで外に書くことは、依頼文で禁じるだけで、止められない。一覧は [お試し用の hanabotti](docs/architecture/trial.md#外に書かない) にある。
 

@@ -2,7 +2,8 @@
 use anyhow::{Result, bail};
 use tokio::process::Command;
 
-use crate::terminal::Terminal;
+use crate::terminal::{Shown, Terminal};
+use crate::tmux;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenCommand {
@@ -21,14 +22,16 @@ pub fn parse_target(target: &str) -> Option<OpenCommand> {
         let is_key = key.split_once(':').is_some_and(|(tab, leaf)| is_id(tab) && is_id(leaf));
         return is_key.then(|| OpenCommand::Tab(target.to_string()));
     }
+    if tmux::is_id(target) {
+        return tmux::is_block(target).then(|| OpenCommand::Tab(target.to_string()));
+    }
     let is_url = target.starts_with("https://") && !target.contains(|c: char| c.is_whitespace() || c.is_control());
     is_url.then(|| OpenCommand::Url(target.to_string()))
 }
 
-/// Returns the name of the group of tabs that the user has to select, or None when nothing is left to do.
-pub async fn open<T: Terminal>(command: &OpenCommand, terminal: &T) -> Result<Option<String>> {
+pub async fn open<T: Terminal>(command: &OpenCommand, terminal: &T) -> Result<Shown> {
     match command {
-        OpenCommand::Url(url) => run(Command::new("/usr/bin/open").arg(url)).await.map(|()| None),
+        OpenCommand::Url(url) => run(Command::new("/usr/bin/open").arg(url)).await.map(|()| Shown::Front),
         OpenCommand::Tab(block) => terminal.show(block).await,
     }
 }
@@ -59,6 +62,12 @@ mod tests {
             "orca:a:",
             "orca:a:b:c",
             "orca:a:b;rm",
+            "tmux:",
+            "tmux:5",
+            "tmux:12-34:s5",
+            "tmux:12-34:p",
+            "tmux:12:p5",
+            "tmux:12-34:p5;rm",
             "-a Calculator",
             "https://x y",
             "",
@@ -68,6 +77,7 @@ mod tests {
         assert_eq!(parse_target("https://x.test/a?b=1#c"), Some(OpenCommand::Url("https://x.test/a?b=1#c".into())));
         assert_eq!(parse_target("block:01a-f"), Some(OpenCommand::Tab("block:01a-f".into())));
         assert_eq!(parse_target("cmux:01A-f"), Some(OpenCommand::Tab("cmux:01A-f".into())));
+        assert_eq!(parse_target("tmux:12-34:p5"), Some(OpenCommand::Tab("tmux:12-34:p5".into())));
         assert_eq!(parse_target("orca:01a-f:2b"), Some(OpenCommand::Tab("orca:01a-f:2b".into())));
     }
 }

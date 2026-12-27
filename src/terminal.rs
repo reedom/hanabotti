@@ -2,6 +2,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use serde::Serialize;
 
 use crate::config::Config;
 use crate::orca::Orca;
@@ -48,6 +49,24 @@ pub enum Presence {
     Unknown,
 }
 
+/// What the user sees after the page opened something, and so what is left for them to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Shown {
+    Front,
+    /// The app did not switch to the group of tabs, so the user has to select it by its name.
+    Select {
+        group: String,
+    },
+    /// The tab is selected, but the app that shows it stays where it was.
+    Behind,
+    /// No app shows the terminal. This command does, in any of them.
+    Attach {
+        command: String,
+    },
+}
+
 pub trait Terminal {
     fn open(&self, tab: &Tab<'_>) -> impl Future<Output = Result<Opened>> + Send;
     /// An error is a failure that may pass, for example because the app is closed.
@@ -71,8 +90,8 @@ pub trait Terminal {
     fn close(&self, block: &str) -> impl Future<Output = Result<()>> + Send;
     /// Types the text and submits it, unless the user types at the same time.
     fn submit(&self, block: &str, text: &str) -> impl Future<Output = Result<()>> + Send;
-    /// Shows the tab to the user. Returns the name of the group that they have to select, or None when nothing is left to do.
-    fn show(&self, block: &str) -> impl Future<Output = Result<Option<String>>> + Send;
+    /// Shows the tab to the user.
+    fn show(&self, block: &str) -> impl Future<Output = Result<Shown>> + Send;
     /// Gives a group and its tabs the new name of their project. One that the user has named stays.
     fn rename(&self, place: &str, earlier: &str, name: &str) -> impl Future<Output = Result<()>> + Send;
     /// Whether the ID of a tab comes from this terminal. The user may have changed to another one since.

@@ -57,6 +57,7 @@ pub mod talks;
 pub mod terminal;
 pub mod threads;
 pub mod timeline;
+pub mod tmux;
 pub mod topics;
 pub mod trial;
 mod trust;

@@ -727,7 +727,7 @@ mod tests {
     use crate::ledger::tests::{failure, ledger, pull, status};
     use crate::ledger::{CheckState, NewDelivery};
     use crate::questions::Author;
-    use crate::terminal::{Opened, Spot, Tab};
+    use crate::terminal::{Opened, Shown, Spot, Tab};
 
     /// A Rex with the tab "old". It plays the launcher and the hooks of the Claude Code that starts.
     struct Fake<'a> {
@@ -844,7 +844,7 @@ mod tests {
             Ok(())
         }
 
-        async fn show(&self, _: &str) -> Result<Option<String>> {
+        async fn show(&self, _: &str) -> Result<Shown> {
             unreachable!("no restart shows a tab")
         }
 

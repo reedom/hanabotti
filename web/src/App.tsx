@@ -5,6 +5,7 @@ import { type OnReport, type Report, useBoard, useExplained } from "./api";
 import type { WorkCard } from "./generated/WorkCard";
 import { headline, isFinished } from "./labels";
 import { ClosedList, ClosedPage } from "./ClosedPage";
+import { CopiedCommand } from "./CopiedCommand";
 import { Project } from "./Project";
 import { ChangesPage } from "./PullChanges";
 import { pullOfPath, workOfPull } from "./changes";
@@ -83,6 +84,7 @@ export function App() {
         {report !== null && typeof report === "object" && (
           <p className="hint">
             {report.hint}
+            {report.command && <CopiedCommand command={report.command} />}
             <button type="button" onClick={() => setReport(null)}>
               閉じる
             </button>

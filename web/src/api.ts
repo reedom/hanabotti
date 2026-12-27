@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { isAwake, listen } from "./events";
 import type { BoardBody } from "./generated/BoardBody";
 import type { Conversation } from "./generated/Conversation";
-import type { Opening } from "./generated/Opening";
 import type { Explained } from "./generated/Explained";
 import type { Found } from "./generated/Found";
 import type { RecordsBody } from "./generated/RecordsBody";
+import type { Shown } from "./generated/Shown";
 import type { StateBody } from "./generated/StateBody";
 import type { Topic } from "./generated/Topic";
 import type { Times } from "./generated/Times";
@@ -273,7 +273,7 @@ export function useInbox(board: BoardBody | null, hasDone: boolean, limit: numbe
 }
 
 /** Something the user has to do. It is no failure. */
-export type Hint = { hint: string };
+export type Hint = { hint: string; command?: string };
 /** A text is the reason of a failure. */
 export type Report = string | Hint | null;
 export type OnReport = (report: Report) => void;
@@ -291,8 +291,21 @@ export const focusAgent = (work: number) => open("/api/focus", { work });
 async function open(path: string, body: object): Promise<Report> {
   const answer = await request(path, body);
   if (typeof answer === "string") return answer;
-  const { session }: Opening = await answer.json();
-  return session === null ? null : selectSession(session);
+  return hintOf(await answer.json());
+}
+
+/** What is left for the user to do before they see the tab. */
+export function hintOf(shown: Shown): Hint | null {
+  switch (shown.kind) {
+    case "front":
+      return null;
+    case "select":
+      return selectSession(shown.group);
+    case "behind":
+      return { hint: "tmux でエージェントのタブを選んだ。tmux を開いているアプリは前に出ないので、自分で切り替える" };
+    case "attach":
+      return { hint: "tmux を開いているアプリが無い。ターミナルで次の命令を実行すると、エージェントのタブが開く", command: shown.command };
+  }
 }
 
 /** Only Rex has sessions that the user may have to select. */

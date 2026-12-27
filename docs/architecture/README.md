@@ -37,7 +37,7 @@ kusara:
 | [留守中のまとめ](while-away.md) | 離れていた時間の決め方と、載せるもの |
 | [すべての案件から探す](search.md) | 探すものと探さないもの、一致の決め方 |
 | [アプリの窓を元に戻す](windows.md) | 起動し直した後に、窓とタブを元に戻す方法 |
-| [エージェントのタブを置く端末](terminals.md) | Rex、Orca、cmux の選び方、タブの番号、文を送る前の確かめ方 |
+| [エージェントのタブを置く端末](terminals.md) | Rex、Orca、cmux、tmux の選び方、タブの番号、文を送る前の確かめ方 |
 | [守っていること](safeguards.md) | 断る操作、答えの確かめ方、秘密の値の置き場所 |
 | [撮影用の hanabotti](filming.md) | 架空のデータで別に動かすときの、本物との違い |
 | [お試し用の hanabotti](trial.md) | 本物のエージェントで別に動かすときに、ふだんのものを守る方法 |
@@ -54,7 +54,7 @@ flowchart TB
     service["サービス<br>hanabotti serve"]
     db[("SQLite")]
     cli["CLI と hook<br>hanabotti"]
-    subgraph rex["Rex、Orca、cmux のどれか"]
+    subgraph rex["Rex、Orca、cmux、tmux のどれか"]
         agent["エージェント<br>Claude Code"]
     end
 
@@ -68,8 +68,8 @@ flowchart TB
     cli <-->|"記録を読み書き"| db
     agent -->|"コマンドと hook の実行"| cli
     cli -->|"未読の件数、オーナーの答え"| agent
-    service -->|"rex、orca、cmux: タブを開く、画面を見る、文を送る"| rex
-    cli -->|"rex、orca、cmux: タブを開く"| rex
+    service -->|"rex、orca、cmux、tmux: タブを開く、画面を見る、文を送る"| rex
+    cli -->|"rex、orca、cmux、tmux: タブを開く"| rex
 ```
 
 - サービスと CLI は、同じ実行ファイル `hanabotti`。launchd がサービスを動かし、止まれば起動し直す。

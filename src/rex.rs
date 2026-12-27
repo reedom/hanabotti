@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use crate::build::name_for;
-use crate::terminal::{Opened, Place, Presence, Screen, Spot, Tab, Terminal};
+use crate::terminal::{Opened, Place, Presence, Screen, Shown, Spot, Tab, Terminal};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// `rex` exits with this code when the block or session does not exist. Other failures say nothing about it.
@@ -271,7 +271,7 @@ impl Terminal for Rex {
         bail!("the prompt holds other text as well, so nothing was submitted")
     }
 
-    async fn show(&self, block: &str) -> Result<Option<String>> {
+    async fn show(&self, block: &str) -> Result<Shown> {
         let spot = focus(self, block).await?;
         // An app in the background may ignore the selection of a session.
         let output = Command::new("/usr/bin/open").args(["-a", "Rex"]).output().await?;
@@ -279,9 +279,9 @@ impl Terminal for Rex {
             bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
         }
         if select(self, &spot).await.unwrap_or(false) {
-            return Ok(None);
+            return Ok(Shown::Front);
         }
-        name_of(self, &spot.place).await.map(Some)
+        Ok(Shown::Select { group: name_of(self, &spot.place).await? })
     }
 
     async fn rename(&self, place: &str, earlier: &str, name: &str) -> Result<()> {

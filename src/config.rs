@@ -14,6 +14,7 @@ use crate::logins::Gcloud;
 use crate::orca::Orca;
 use crate::place;
 use crate::rex::Rex;
+use crate::tmux::Tmux;
 
 pub const APP_TOKEN: &str = "hanabotti-app-token";
 pub const USER_TOKEN: &str = "hanabotti-user-token";
@@ -45,6 +46,7 @@ enum TerminalName {
     Rex,
     Orca,
     Cmux,
+    Tmux,
 }
 
 /// The file as it is written. It stays flat, and `flatten` of serde does not work with `deny_unknown_fields`.
@@ -68,6 +70,8 @@ struct ConfigFile {
     orca_folder: Option<PathBuf>,
     #[serde(default = "default_cmux_path")]
     cmux_path: PathBuf,
+    #[serde(default = "default_tmux_path")]
+    tmux_path: PathBuf,
     #[serde(default)]
     linear_workspace: Option<String>,
     #[serde(default = "default_gh_path")]
@@ -102,6 +106,7 @@ impl TryFrom<ConfigFile> for Config {
         let terminal = match (file.terminal, file.orca_folder) {
             (TerminalName::Rex, _) => Chosen::Rex(Rex { path: file.rex_path }),
             (TerminalName::Cmux, _) => Chosen::Cmux(Cmux::new(file.cmux_path)),
+            (TerminalName::Tmux, _) => Chosen::Tmux(Tmux::new(file.tmux_path)),
             (TerminalName::Orca, Some(folder)) if folder.is_absolute() => {
                 Chosen::Orca(Orca::new(file.orca_path, folder, file.gh_path.clone()))
             }
@@ -172,6 +177,10 @@ fn default_orca_path() -> PathBuf {
 
 fn default_cmux_path() -> PathBuf {
     PathBuf::from("/Applications/cmux.app/Contents/Resources/bin/cmux")
+}
+
+fn default_tmux_path() -> PathBuf {
+    PathBuf::from("/opt/homebrew/bin/tmux")
 }
 
 pub fn home() -> Result<PathBuf> {
@@ -350,7 +359,8 @@ pub(crate) mod tests {
             assert!(name(bad).unwrap_err().to_string().contains("orca_folder"), "{bad}");
         }
         assert_eq!(name("terminal = 'cmux'").unwrap(), "cmux");
-        assert!(name("terminal = 'tmux'").is_err());
+        assert_eq!(name("terminal = 'tmux'\ntmux_path = '/usr/local/bin/tmux'").unwrap(), "tmux");
+        assert!(name("terminal = 'screen'").is_err());
     }
 
     #[test]

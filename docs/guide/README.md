@@ -65,7 +65,7 @@ flowchart LR
 | 言葉 | 意味 |
 | --- | --- |
 | オーナー | hanabotti を使い、許可を出し、最後に決める人。この文書の「あなた」 |
-| エージェント | 仕事を受け持つ Claude Code。Rex、Orca、cmux（端末を束ねるアプリ）のどれかのタブで動く |
+| エージェント | 仕事を受け持つ Claude Code。Rex、Orca、cmux、tmux（端末を束ねるもの）のどれかのタブで動く |
 | サブエージェント | エージェントが、並行で進める作業を任せる AI |
 | 案件 | 仕様を決めるところから始める仕事。複数の作業、PR、人とのやり取りを持つ |
 | 単発の作業 | 案件に属さない仕事。PR の番号か、目標とチケットから始める |
@@ -307,7 +307,7 @@ flowchart LR
 
 ## 動かすのに要るもの
 
-- macOS、[GitHub CLI](https://cli.github.com/)、Claude Code、Rex、Orca、cmux のどれか（設定で選ぶ）
+- macOS、[GitHub CLI](https://cli.github.com/)、Claude Code、Rex、Orca、cmux、tmux のどれか（設定で選ぶ）
 - 入れるときに組み立てるための Rust、pnpm、Swift
 - Slack と Linear は、使うときだけ設定する
 
