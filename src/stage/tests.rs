@@ -580,3 +580,29 @@ fn the_folder_of_the_usual_service_is_refused_behind_a_link_too() {
         assert!(folder_at(&link).is_err());
     }
 }
+
+#[tokio::test]
+async fn an_older_project_shows_where_its_time_went() {
+    let film = Film::start(Scene::Whole).await;
+    let build = film.work("実装: 操作の履歴を残す");
+    let states = |changes: &[crate::timeline::TaskChange]| {
+        let mut tasks = Vec::<(i64, Vec<TaskState>)>::new();
+        for change in changes {
+            match tasks.last_mut().filter(|(task, _)| *task == change.task) {
+                Some((_, states)) => states.push(change.state),
+                None => tasks.push((change.task, vec![change.state])),
+            }
+        }
+        tasks.into_iter().map(|(_, states)| states).collect::<Vec<_>>()
+    };
+    let times = film.play.ledger().times(build.id).unwrap();
+    use TaskState::{Done, Running, Waiting};
+    let running_from =
+        |mut states: Vec<TaskState>| states.split_off(states.iter().position(|state| *state == Running).unwrap());
+    let states: Vec<Vec<TaskState>> = states(&times.tasks).into_iter().map(running_from).collect();
+    assert_eq!(states[0], [Running, Done]);
+    assert_eq!([states[1].first(), states[1].last()], [Some(&Running), Some(&Done)]);
+    assert!(states[1].contains(&Waiting), "nobody waited for the user: {:?}", states[1]);
+    assert_eq!(states[2], [Running, Done]);
+    assert_eq!(film.open_questions().len(), 0);
+}

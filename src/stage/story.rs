@@ -369,9 +369,14 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
         start,
     )?;
     play.add_agent(history, FOLDER, start)?;
-    let titles =
-        [("変更を記録する", "DEMO-3", 2), ("履歴の画面を作る", "DEMO-4", 1), ("履歴を探せるようにする", "DEMO-5", 0)];
-    for (title, key, _) in titles {
+    // When each begins and is over, in minutes before now. The time chart has room for about eight hours, and it
+    // leaves out the days before. So all of it is recent, whatever the time of the filming.
+    let titles = [
+        ("変更を記録する", "DEMO-3", 420, 270),
+        ("履歴の画面を作る", "DEMO-4", 390, 210),
+        ("履歴を探せるようにする", "DEMO-5", 240, 150),
+    ];
+    for (title, key, ..) in titles {
         ticket(play, history, key, title, DONE, start)?;
     }
     let plan = BuildPlan { cwd: FOLDER.into() };
@@ -385,14 +390,17 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
         ledger.start_waiting(session, start + HOUR)?;
         ledger.set_build_reach(build, Step::Qa)?;
     }
-    for (number, (title, key, days)) in (31..).zip(titles) {
-        let begun = now - days * DAY - 5 * HOUR;
+    for (number, (title, key, begun, over)) in (31..).zip(titles) {
+        let (begun, over) = (now - begun * MINUTE, now - over * MINUTE);
         let id = play.ledger().add_task(build, &task(title, TaskState::Stopped, Some(key), Some(key)), begun)?;
         play.start_task(build, WorkKind::Build, id, begun)?;
-        play.finish_task(build, id, "動きを確かめ、PR に入れた", begun + 2 * HOUR)?;
+        if key == "DEMO-4" {
+            wait_for_user(play, build, id, begun + 45 * MINUTE, over - 45 * MINUTE)?;
+        }
+        play.finish_task(build, id, "動きを確かめ、PR に入れた", over)?;
         let pull = PullKey { number, ..list() };
-        play.open_pull(build, &pull, title, &[id], begun + 2 * HOUR)?;
-        play.finish_old_pull(build, &pull, Step::Qa, begun + 3 * HOUR)?;
+        play.open_pull(build, &pull, title, &[id], over)?;
+        play.finish_old_pull(build, &pull, Step::Qa, over + HOUR)?;
     }
     play.ledger().set_phase(history, Phase::Qa)?;
     note(
@@ -499,6 +507,38 @@ fn add_items(play: &mut Play, now: i64) -> Result<()> {
         store.apply(&Action::Record(event), now)?;
     }
     Ok(())
+}
+
+/// The task stood still until the user had answered.
+fn wait_for_user(play: &mut Play, build: i64, task: i64, from: i64, to: i64) -> Result<()> {
+    const ORDER: &str = "履歴を、どの順で並べますか";
+    let choice = |label: &str, detail: &str| Choice { label: label.into(), detail: detail.into() };
+    let question = NewQuestion {
+        background: "1 日に何百件も増えるので、探しているものが先に見える順にします。".into(),
+        effect: "答えると、履歴の画面の実装を続ける".into(),
+        advice: "新しい順をおすすめします。直前の変更を確かめる人が多いためです。".into(),
+        prompts: vec![Prompt {
+            text: ORDER.into(),
+            choices: vec![
+                choice("新しい順", "おすすめ。直前の変更がいちばん上に出る"),
+                choice("変えた人ごと", "だれが何を変えたかを追いやすい"),
+            ],
+            is_multiple: false,
+        }],
+        blocks: Some(Blocks { text: "履歴の画面".into(), tasks: vec![task] }),
+        ..question(ORDER)
+    };
+    let session = play.session(build)?;
+    {
+        let mut ledger = play.ledger();
+        let asked = ledger.ask_with(build, &question, &[], from)?;
+        let answer = Answer::Prompts(vec![PromptAnswer { choices: vec!["新しい順".into()], text: String::new() }]);
+        if ledger.answer(asked, &answer, to)?.is_err() {
+            bail!("the older question could not be answered");
+        }
+        ledger.read_inbox(session, to)?;
+    }
+    play.start_task(build, WorkKind::Build, task, to)
 }
 
 fn note(play: &mut Play, work: i64, text: &str, reason: &str, now: i64) -> Result<()> {
