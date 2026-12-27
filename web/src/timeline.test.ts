@@ -3,7 +3,7 @@ import type { PullCard } from "./generated/PullCard";
 import type { TaskChange } from "./generated/TaskChange";
 import type { Times } from "./generated/Times";
 import type { Group } from "./route";
-import { type Band, breakdownOf, flatten, happeningsOf, type Kind, lengthText, scaleOf, spanOf, type TimeRow, timesOf } from "./timeline";
+import { type Band, breakdownOf, flatten, happeningsOf, isAtEdge, type Kind, lengthText, scaleOf, spanOf, type TimeRow, timesOf } from "./timeline";
 
 const HOUR = 60 * 60_000;
 const NOW = new Date(2026, 11, 25, 18, 0).getTime();
@@ -156,6 +156,22 @@ describe("scaleOf", () => {
     expect(now - ticks.at(-1)!.x).toBeGreaterThan(36);
     const gap = parts.find(({ isQuiet }) => isQuiet)!;
     expect(ticks.every(({ x }) => x + 18 <= gap.left || x - 18 >= gap.right)).toBe(true);
+  });
+
+  it("keeps the names apart where the chart begins, and all the lines", () => {
+    /** Where a name is drawn. One at the edge begins at its line. */
+    const placeOf = (x: number) => (isAtEdge(x) ? [x, x + 36] : [x - 18, x + 18]) as [number, number];
+    for (let place = 150; place <= 700; place += 5) {
+      // Begins on the hour, right before one, and right after one.
+      for (const begin of [8, 7.98, 7.75, 7.5, 4, 1.5]) {
+        const { ticks, now } = scaleOf([row([begin, 0])], place, NOW, { from: ago(begin), to: NOW, minHour: 42 });
+        const named = ticks.filter(({ name }) => name !== null).map(({ x }) => placeOf(x));
+        named.forEach(([, right], index) => expect((named[index + 1]?.[0] ?? now - 12) - right).toBeGreaterThanOrEqual(4));
+      }
+    }
+    const { ticks } = scaleOf([row([8, 0])], 420, NOW);
+    expect(ticks.map(({ name }) => name)).toEqual([null, "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"]);
+    expect(ticks[0]!.x).toBe(0);
   });
 });
 

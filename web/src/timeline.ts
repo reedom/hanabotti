@@ -139,7 +139,8 @@ export type Scale = {
   parts: Part[];
   /** Where each day begins, and again after each quiet part. */
   days: { x: number; name: string }[];
-  ticks: { x: number; name: string }[];
+  /** Without a name where it would touch the next one. */
+  ticks: { x: number; name: string | null }[];
   now: number;
   width: number;
   at: (time: number) => number;
@@ -155,8 +156,13 @@ const MIN_HOUR = 42;
 /** Below this, two times would touch. */
 const TICK_WIDTH = 46;
 const DAY_WIDTH = 40;
+/** Between the names of two times. */
+const NAME_GAP = 4;
 /** Half of the name of a time. */
 const TICK_HALF = 18;
+/** The name of a time begins at its line there, because the half of it would be cut off. */
+export const isAtEdge = (x: number) => x < TICK_HALF;
+const nameEnd = (x: number) => x + TICK_HALF * (isAtEdge(x) ? 2 : 1);
 
 /** What a chart shows, and how narrow an hour may get before it scrolls. */
 export type Span = { from: number; to: number; minHour: number };
@@ -236,7 +242,10 @@ export function scaleOf(rows: TimeRow[], place: number, now: number, span = last
         if (time < from || time >= to) continue;
         const x = at(time);
         const isFree = (isFirst || x - TICK_HALF >= left) && x + TICK_HALF * (to === span.to ? 2 : 1) < right;
-        if (isFree) names.push({ x, name: `${clock}:00` });
+        if (!isFree) continue;
+        const next = x + step * hour;
+        const end = next + TICK_HALF < right ? next - TICK_HALF : right - (to === span.to ? TICK_HALF : 0);
+        names.push({ x, name: isAtEdge(x) && nameEnd(x) + NAME_GAP > end ? null : `${clock}:00` });
       }
     }
     return names;

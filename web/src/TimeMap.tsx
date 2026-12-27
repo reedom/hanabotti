@@ -1,6 +1,6 @@
 import { Face, type Look, Node } from "./Face";
 import { type Group, keyOf } from "./route";
-import { type Band, CHART_ORDER, clock, KIND_TEXTS, type Kind, lengthText, type Scale, type TimeRow } from "./timeline";
+import { type Band, CHART_ORDER, clock, isAtEdge, KIND_TEXTS, type Kind, lengthText, type Scale, type TimeRow } from "./timeline";
 
 /** The heights tell the kinds apart without the color. */
 const HEIGHTS: Record<Kind | "next", number> = { work: 16, pull: 11, after: 7, ask: 16, next: 13 };
@@ -29,7 +29,7 @@ export const TimeAxis = ({ scale: { parts, days, ticks, now, width }, isOver }: 
       <defs>
         <pattern id="time-hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" /></pattern>
       </defs>
-      {ticks.map(({ x, name }) => <text key={x} x={x} y="14" textAnchor={x < 16 ? "start" : "middle"}>{name}</text>)}
+      {ticks.map(({ x, name }) => <text key={x} x={x} y="14" textAnchor={isAtEdge(x) ? "start" : "middle"}>{name}</text>)}
       {parts.filter(({ isQuiet }) => isQuiet).map(({ from, to, left, right }) => <text key={from} x={(left + right) / 2} y="14">{lengthText(to - from)}</text>)}
       {!isOver && <text className="time-now-name" x={now} y="14">いま</text>}
     </svg>
