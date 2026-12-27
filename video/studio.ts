@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { type Browser, chromium, type Locator, type Page } from "playwright-core";
-import type { Part } from "./timeline.ts";
+import { ease, type Part } from "./timeline.ts";
 
 /** The size of the pages in the video, half of what is filmed. */
 export const PAGE = { width: 1360, height: 658 };
@@ -20,17 +20,19 @@ export type Film = {
   presses: number[];
   /** What fills the picture from then on. */
   views: { at: number; box: Box }[];
+  /** What the user holds down meanwhile, which nobody would see. */
+  keys: { from: number; to: number; text: string }[];
 };
 
-/** The one that the story opens. */
+/** The one that the story opens first. */
 const PULL = 41;
-type Pull = { number: number; done: string; doing: string; checks: { state: string }[] };
-type Work = { about: { tasks: { state: string }[] }; pulls: Pull[] };
+export type Pull = { number: number; done: string; doing: string; checks: { state: string }[] };
+export type Work = { about: { tasks: { state: string }[] }; pulls: Pull[] };
 
 const run = promisify(execFile);
-const PATIENCE = 20_000;
+export const PATIENCE = 20_000;
 /** What fits in the picture at twice the size. */
-const CLOSE = 430;
+export const CLOSE = 430;
 
 async function freePort(): Promise<number> {
   const server = createServer().listen(0, "127.0.0.1");
@@ -41,7 +43,7 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-async function until(what: string, isTrue: () => Promise<boolean>): Promise<void> {
+export async function until(what: string, isTrue: () => Promise<boolean>): Promise<void> {
   const end = Date.now() + PATIENCE;
   let last: unknown;
   while (!(await isTrue().catch((error: unknown) => void (last = error)))) {
@@ -51,11 +53,11 @@ async function until(what: string, isTrue: () => Promise<boolean>): Promise<void
 }
 
 /** The made-up hanabotti, which touches nothing of the usual one. */
-async function startStage(folder: string) {
+async function startStage(folder: string, scene: string | null) {
   const program = process.env.HANABOTTI ?? "hanabotti";
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
-  const service = spawn(program, ["stage", "start", "S1", "--no-app", "--folder", folder, "--port", String(port)], { stdio: ["ignore", "ignore", "inherit"] });
+  const service = spawn(program, ["stage", "start", ...(scene ? [scene] : []), "--no-app", "--folder", folder, "--port", String(port)], { stdio: ["ignore", "ignore", "inherit"] });
   const ended = new Promise<void>((resolve) => service.once("close", () => resolve()));
   let isGone = false;
   void ended.then(() => (isGone = true));
@@ -89,7 +91,7 @@ async function startStage(folder: string) {
 async function openPage(browser: Browser, origin: string, key: string): Promise<Page> {
   const context = await browser.newContext({ viewport: null, colorScheme: "light", locale: "ja-JP" });
   await context.addInitScript((key) => {
-    const paths: Record<string, string> = { answer: "/api/questions/answer", reach: "/api/reach" };
+    const paths: Record<string, string> = { answer: "/api/questions/answer", comment: "/api/questions/comment", instruct: "/api/instructions", reach: "/api/reach" };
     const postMessage = async ({ action, body }: { action: string; body: unknown }) => {
       const headers = { "content-type": "application/json", "x-hanabotti": "1", "x-hanabotti-key": key };
       const response = await fetch(paths[action], { method: "POST", headers, body: JSON.stringify(body) });
@@ -108,17 +110,41 @@ async function openPage(browser: Browser, origin: string, key: string): Promise<
   return page;
 }
 
+type Point = { x: number; y: number };
+/** What a script films with. */
+export type Studio = {
+  page: Page;
+  origin: string;
+  next: () => Promise<void>;
+  works: () => Promise<Work[]>;
+  /** Waits for the first pull request. */
+  pull: (what: string, isTrue: (pull: Pull) => boolean) => Promise<void>;
+  /** Films a part of a scene as fast as it happens. */
+  real: (scene: string, act: () => Promise<unknown>) => Promise<void>;
+  /** Films a part in which nobody does anything, so that it may run faster. */
+  wait: (scene: string, act: () => Promise<unknown>) => Promise<void>;
+  look: (place: Locator | null, most?: number) => Promise<void>;
+  lookFrom: (place: Locator, whole: Locator, above?: number) => Promise<void>;
+  boxOf: (place: Locator) => Promise<Box>;
+  point: (place: Locator, seconds?: number) => Promise<void>;
+  press: (place: Locator) => Promise<void>;
+  drag: (from: Point, to: Point, keys: { names: string[]; text: string }, seconds?: number) => Promise<void>;
+  write: (text: string, seconds: number) => Promise<void>;
+  scrollTo: (place: Locator) => Promise<void>;
+};
+export type Script = { /** Where the story starts. Null is before the user has asked for anything. */ scene: string | null; play: (studio: Studio) => Promise<void> };
+
 /** Goes through the whole story once, and notes what the video needs of it. */
-export async function shoot(folder: string): Promise<Film> {
+export async function shoot(folder: string, { scene, play }: Script): Promise<Film> {
   const pictures = join(folder, "film");
   const data = join(folder, "stage");
   for (const path of [pictures, data]) mkdirSync(path);
   const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--force-device-scale-factor=2"] });
   let stage: Awaited<ReturnType<typeof startStage>> | null = null;
   try {
-    const { origin, key, next } = (stage = await startStage(data));
+    const { origin, key, next } = (stage = await startStage(data, scene));
     const page = await openPage(browser, origin, key);
-    const film: Film = { parts: [], frames: [], moves: [], presses: [], views: [] };
+    const film: Film = { parts: [], frames: [], moves: [{ from: 0, to: 0, x: 780, y: 520 }], presses: [], views: [], keys: [] };
     const began = Date.now() / 1000;
     const now = () => Date.now() / 1000 - began;
 
@@ -150,10 +176,10 @@ export async function shoot(folder: string): Promise<Film> {
       const y = Math.max(0, box.y);
       film.views.push({ at: now(), box: { ...box, y, height: Math.min(most, box.height + box.y - y) } });
     };
-    /** Puts a place that is part of a long page at the top of the picture, with what names its columns. */
-    const lookFrom = async (place: Locator, whole: Locator) => {
+    /** Puts a place that is part of a long page at the top of the picture, with that much of what is above it. */
+    const lookFrom = async (place: Locator, whole: Locator, above = 40) => {
       const [{ y }, { x, width }] = [await boxOf(place), await boxOf(whole)];
-      film.views.push({ at: now(), box: { x, y: y - 40, width, height: CLOSE } });
+      film.views.push({ at: now(), box: { x, y: y - above, width, height: CLOSE } });
     };
     const point = async (place: Locator, seconds = 0.7) => {
       const { x, y, width, height } = await boxOf(place);
@@ -179,127 +205,36 @@ export async function shoot(folder: string): Promise<Film> {
       await until(what, async () => (await works()).some(({ pulls }) => pulls.some((one) => one.number === PULL && isTrue(one))));
       await sleep(400);
     };
-
-    const main = page.getByRole("link", { name: "見積書の一覧を速くする", exact: true });
-    const tray = page.getByRole("complementary");
-    const map = page.locator("section, div").filter({ has: page.locator(".route-key") }).last();
-    await main.waitFor();
-    await page.getByRole("button", { name: "会話", exact: true }).click();
-    film.moves.push({ from: 0, to: 0, x: 780, y: 520 });
-    await look(null);
-    await sleep(500);
-
-    await real("list", async () => {
-      await sleep(1200);
-      await look(page.getByRole("main"), CLOSE);
-      await sleep(900);
-      await point(main, 0.9);
+    /** Follows the pointer closely, because the page draws what is marked. */
+    const drag = async (from: Point, to: Point, keys: { names: string[]; text: string }, seconds = 1.6) => {
+      const start = now();
+      film.moves.push({ from: start, to: start + 0.6, ...from });
       await sleep(600);
-    });
-
-    await real("question", async () => {
-      await look(null);
-      await next();
-      await page.getByText("回答待ち 1 件").waitFor({ timeout: PATIENCE });
-      await sleep(1100);
-      const card = tray.getByRole("button", { name: /1 ページに何件ずつ出しますか/ });
-      await press(page.getByRole("button", { name: /^回答待ち/ }));
+      await page.mouse.move(from.x, from.y);
+      for (const name of keys.names) await page.keyboard.down(name);
       await sleep(300);
-      await look(card, CLOSE);
-      await tray.getByText("おすすめ", { exact: true }).waitFor();
-      await sleep(1900);
-      await scrollTo(tray.getByRole("radio").nth(1));
-      await look(tray.getByRole("group").first(), CLOSE);
-      await sleep(1100);
-      await press(tray.getByRole("radio").nth(1));
+      film.presses.push(now());
+      await page.mouse.down();
+      const began = now();
+      film.moves.push({ from: began, to: began + seconds, ...to });
+      for (let part = 0; part < 1; part = Math.min(1, (now() - began) / seconds)) {
+        await page.mouse.move(from.x + (to.x - from.x) * ease(part), from.y + (to.y - from.y) * ease(part));
+        await sleep(16);
+      }
+      await page.mouse.move(to.x, to.y);
       await sleep(300);
-      const send = tray.getByRole("button", { name: "答えて片付ける" });
-      await look(send, CLOSE);
-      await sleep(400);
-      await press(send);
-      await sleep(500);
-      await look(page.getByRole("main"), CLOSE);
-      await sleep(700);
-    });
-    await wait("question", async () => {
-      await until("the work to begin", async () => (await works()).some(({ about }) => about.tasks.filter(({ state }) => state === "running").length === 4));
-      await sleep(400);
-    });
-    await real("question", async () => {
-      await sleep(500);
-      await press(main);
-    });
+      await page.mouse.up();
+      for (const name of keys.names) await page.keyboard.up(name);
+      film.keys.push({ from: start + 0.6, to: now(), text: keys.text });
+    };
+    const write = async (text: string, seconds: number) => {
+      for (const letter of text) {
+        await page.keyboard.insertText(letter);
+        await sleep((seconds * 1000) / text.length);
+      }
+    };
 
-    await page.getByText("4 体が作業中").waitFor({ timeout: PATIENCE });
-    await look(map);
-    await sleep(700);
-    await real("route", () => sleep(1500));
-    await next();
-    // One group of lines, once the tasks are in the same pull request.
-    const lines = map.locator("svg.lines:not(.route-steps)");
-    await wait("route", async () => {
-      await pull("the pull request", () => true);
-      await until("the lines to meet", async () => (await lines.count()) === 1);
-    });
-    // The line above the map says that nobody works, while the project waits for the checks.
-    await scrollTo(lines);
-    await lookFrom(lines, map);
-    await sleep(800);
-    await real("route", () => sleep(1000));
-    await next();
-    await wait("route", () => pull("a failed check", ({ checks }) => checks.some(({ state }) => state === "failed")));
-    await real("route", () => sleep(1200));
-    await wait("route", () => pull("the repair", ({ doing }) => doing === "確かめ終えました"));
-    await scrollTo(lines);
-    await lookFrom(lines, map);
-    await sleep(800);
-    await real("route", () => sleep(1200));
-
-    await page.getByRole("link", { name: /^PR/ }).first().click();
-    const row = page.locator(".pull-line").first();
-    await row.locator("button.opener").dispatchEvent("click");
-    const range = page.locator(".pull-range");
-    await range.waitFor();
-    await row.evaluate((element) => {
-      element.style.scrollMarginTop = "100px";
-      element.scrollIntoView({ block: "start" });
-    });
-    await sleep(300);
-    await lookFrom(row, row);
-    await sleep(900);
-    await real("reach", async () => {
-      await sleep(1300);
-      await press(range.getByRole("button", { name: "QA 確認まで" }));
-      await sleep(1200);
-    });
-    await wait("reach", () => pull("the QA check", ({ done }) => done === "qa"));
-    await lookFrom(row, row);
-    await real("reach", () => sleep(1200));
-
-    await page.goto(`${origin}/lessons`);
-    const read = page.getByRole("button", { name: "理解した", exact: true });
-    await read.waitFor();
-    await look(null);
-    await sleep(700);
-    await real("lesson", async () => {
-      await sleep(300);
-      await look(page.getByRole("main"), CLOSE);
-      await sleep(1900);
-      await scrollTo(read);
-      await look(read);
-      await press(read);
-      await sleep(900);
-    });
-
-    await page.goto(`${origin}/`);
-    await main.waitFor();
-    await look(null);
-    await sleep(700);
-    await real("empty", async () => {
-      await sleep(900);
-      await look(tray, CLOSE);
-      await sleep(1000);
-    });
+    await play({ page, origin, next, works, pull, real, wait, look, lookFrom, boxOf, point, press, drag, write, scrollTo });
     return film;
   } finally {
     await browser.close();

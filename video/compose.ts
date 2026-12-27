@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium } from "playwright-core";
-import { type Box, type Film, PAGE } from "./film.ts";
+import { type Box, type Film, PAGE } from "./studio.ts";
 import type { Scene } from "./scenes.ts";
-import { filmAt, type Piece, pieceAt } from "./timeline.ts";
+import { ease, filmAt, type Piece, pieceAt } from "./timeline.ts";
 
 export const RATE = 30;
 /** Above the caption, so that the caption hides nothing. */
@@ -25,7 +25,6 @@ const WAITING = [
   { name: "遅い画面", before: ["5 つの画面のうち 3 つを測りました", "いちばん遅い画面が分かりました"], lines: ["2 時間前から待っています", "先に、この画面から直しますか？", "> "] },
 ];
 
-const ease = (part: number) => { const x = Math.min(1, Math.max(0, part)); return x * x * (3 - 2 * x); };
 const between = (from: number, to: number, part: number) => from + (to - from) * part;
 
 type View = { x: number; y: number; scale: number };
@@ -62,7 +61,8 @@ function filmed(film: Film, at: number) {
   const pressed = film.presses.findLast((press) => press <= at);
   const age = pressed === undefined ? 1 : (at - pressed) / RING;
   const frame = film.frames.findLast((one) => one.at <= at) ?? film.frames[0];
-  return { file: `film/${basename(frame.file)}`, view, pointer, ring: age < 1 ? { ...pointer, size: 30 + 90 * age, opacity: 1 - age } : null };
+  const keys = film.keys.find(({ from, to }) => from <= at && at <= to)?.text ?? null;
+  return { keys, file: `film/${basename(frame.file)}`, view, pointer, ring: age < 1 ? { ...pointer, size: 30 + 90 * age, opacity: 1 - age } : null };
 }
 
 function terminal(seconds: number, length: number) {
@@ -74,15 +74,17 @@ function pictureAt(at: number, scenes: Scene[], pieces: Piece[], film: Film) {
   const piece = pieceAt(pieces, at);
   const scene = scenes.find(({ name }) => name === piece.scene);
   if (!scene) throw new Error(`no scene ${piece.scene}`);
-  const start = Math.min(...pieces.filter((one) => one.scene === piece.scene).map((one) => one.start));
   const time = filmAt(pieces, at);
+  const same = scene.drawn ? scenes.filter(({ drawn }) => drawn === scene.drawn) : [];
+  const own = pieces.filter((one) => same.some(({ name }) => name === one.scene));
+  const [start, end] = own.length > 0 ? [own[0].start, own[own.length - 1].end] : [0, 0];
   // Only where a drawn scene and the filmed ones meet, and at both ends.
-  const isDrawn = time === null;
-  const edge = isDrawn ? Math.min(at - start, start + scene.seconds - at) : FADE;
+  const edge = scene.drawn ? Math.min(at - start, end - at) : FADE;
   return {
-    ...(isDrawn ? {} : filmed(film, time)),
-    terminal: scene.name === "terminal" ? terminal(at - start, scene.seconds) : null,
-    isEnd: scene.name === "end",
+    ...(time === null ? {} : filmed(film, time)),
+    terminal: scene.drawn === "terminal" ? terminal(at - start, end - start) : null,
+    // The first line stands there already.
+    end: scene.drawn === "end" ? { more: same.slice(1).map(({ caption }) => caption), isMoreShown: scene !== same[0] } : null,
     isFast: piece.speed > 1.2,
     caption: scene.caption,
     dark: 1 - ease(edge / FADE),
