@@ -64,6 +64,7 @@ pub fn question(input: &Value) -> Result<NewQuestion> {
         panels: vec![],
         draft: None,
         build: None,
+        moving: None,
         depth: None,
         follows: None,
         tool: None,

@@ -21,6 +21,7 @@ use crate::github_reply;
 use crate::ledger::{Delivery, DeliveryKind, Ledger, PullKey, PullStatus};
 use crate::linear::{self, AddedDocument, DocumentPlace, LinearError, WantedFields, Words};
 use crate::logins::{self, Logins};
+use crate::moving::{self, Look};
 use crate::outbox::{self, Draft, NewTicket, Parent, SendState, Service};
 use crate::projects::{NewTask, NoteKind, Phase, Spot, Talk, TaskState, Turn, WorkKind};
 use crate::questions::{
@@ -59,6 +60,8 @@ pub const USAGE: &str = "usage:
   hanabotti pr set OWNER/NAME#NUMBER --doing TEXT
   hanabotti pr add OWNER/NAME#NUMBER --like OWNER/NAME#NUMBER
   hanabotti pr add OWNER/NAME#NUMBER [--ticket KEY-1] [--task TASK]... [--after OWNER/NAME#NUMBER]...   only in a build
+  hanabotti pr move OWNER/NAME#NUMBER < JSON  (reason), asks the user whether your work takes over a pull request of a work
+                                              without an agent, or an older one that no work has. Only the answer moves it
   hanabotti pr tasks OWNER/NAME#NUMBER [--task TASK]...   the tasks that went into it. They take the place of the earlier ones
   hanabotti pr order OWNER/NAME#NUMBER [--after OWNER/NAME#NUMBER]...
   hanabotti pr ready OWNER/NAME#NUMBER --head COMMIT
@@ -162,6 +165,7 @@ enum Command {
     SetDoing { pull: PullKey, doing: String },
     AddPull { pull: PullKey, like: PullKey },
     AddBuildPull { pull: PullKey, options: PullOptions },
+    MovePull { pull: PullKey },
     SetPullTasks { pull: PullKey, tasks: Vec<i64> },
     SetPullOrder { pull: PullKey, after: Vec<PullKey> },
     StartTask { task: i64 },
@@ -254,6 +258,12 @@ fn action_choices() -> Vec<Choice> {
         choice(ACTION_DONE, "エージェントが続きを進める"),
         choice(ACTION_REFUSED, "理由や、いつならできるかを添えると、エージェントに届く"),
     ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveInput {
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -470,6 +480,7 @@ impl DraftInput {
             panels: vec![],
             draft: Some(draft),
             build: None,
+            moving: None,
             depth: None,
             follows: self.follows,
             tool: None,
@@ -639,6 +650,7 @@ impl AskInput {
             panels: self.panels,
             draft: None,
             build: None,
+            moving: None,
             depth: None,
             follows: self.follows,
             tool: None,
@@ -938,6 +950,7 @@ fn parse(arguments: &[String]) -> Result<Command> {
         ["pr", "add", pull, ref options @ ..] => {
             Ok(Command::AddBuildPull { pull: pull.parse()?, options: parse_pull_options(options)? })
         }
+        ["pr", "move", pull] => Ok(Command::MovePull { pull: pull.parse()? }),
         ["pr", "tasks", pull, ref options @ ..] => match parse_pull_options(options)? {
             PullOptions { ticket: None, tasks, after } if after.is_empty() => {
                 Ok(Command::SetPullTasks { pull: pull.parse()?, tasks })
@@ -1244,6 +1257,12 @@ fn describe(ledger: &Ledger, delivery: &Delivery) -> Result<Value> {
             description["user_text"] = json!(answer.text);
         }
     }
+    if delivery.kind == DeliveryKind::Answered
+        && let Some(plan) = &question.content.moving
+    {
+        description["result"] = json!(plan.outcome);
+        description["rule"] = json!(moving::rule(plan));
+    }
     describe_pictures(&mut description, &ledger.pictures_of(delivery.id)?);
     Ok(description)
 }
@@ -1473,6 +1492,14 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let new = NewPull { pull, ticket, reach: policy.reach, last: policy.last_for(Some(&status)) };
             ledger.add_build_pull(session, &new, &status.created_at, &after, &tasks)?;
             json!({ "ok": true })
+        }
+        Command::MovePull { pull } => {
+            let session = session()?;
+            let MoveInput { reason } = read_input()?;
+            let config = Config::load()?;
+            let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
+            let look = Look::new(pull, status, &config);
+            json!({ "question": ledger.ask_to_move(session, &look, &reason, now_ms())? })
         }
         Command::SetPullTasks { pull, tasks } => {
             ledger.set_pull_tasks(session()?, &pull, &tasks)?;
@@ -2008,6 +2035,9 @@ mod tests {
             "pr add acme/app#1 --ticket DEMO-1 --ticket DEMO-2",
             "pr add acme/app#1 --task one",
             "pr tasks acme/app#1 --after acme/app#2",
+            "pr move",
+            "pr move acme/app",
+            "pr move acme/app#1 --reason x",
             "pr add acme/app#1 --after acme/app#2 --like acme/app#3",
             "pr order acme/app#1 --ticket DEMO-1",
             "task start x",

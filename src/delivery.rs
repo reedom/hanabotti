@@ -514,7 +514,7 @@ pub(crate) fn is_newer(connection: &Connection, work: i64, created_at: &str) -> 
 /// An older one is not the work of this agent, and the user did not allow it to merge.
 pub(crate) fn require_newer(connection: &Connection, work: i64, pull: &PullKey, created_at: &str) -> Result<()> {
     if !is_newer(connection, work, created_at)? {
-        bail!("{pull} is older than the work. Only the user can add it");
+        bail!("{pull} is older than the work. Only the user can add it. Ask them with \"hanabotti pr move {pull}\"");
     }
     Ok(())
 }
@@ -572,6 +572,7 @@ fn simple_question(
         panels: vec![],
         draft: None,
         build: None,
+        moving: None,
         depth: None,
         follows: None,
         tool: None,

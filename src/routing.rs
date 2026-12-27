@@ -210,6 +210,37 @@ pub(crate) fn hand_back(connection: &Connection, work: i64, now: i64) -> Result<
     Ok(())
 }
 
+/// Hands what people wrote about a pull request to its next work. What the last one has dealt with only leaves a mark
+/// there, because the same comment may be read from GitHub and routed once more.
+pub(crate) fn move_comments(connection: &Connection, pull: &PullKey, from: i64, to: i64, now: i64) -> Result<()> {
+    let sql = "SELECT id, source_id, handled_at IS NOT NULL FROM deliveries
+               WHERE work = ?1 AND repo = ?2 AND number = ?3 AND kind = ?4 ORDER BY id";
+    let kind = serde_json::to_string(&DeliveryKind::Event)?;
+    let comments: Vec<(i64, String, bool)> = connection
+        .prepare(sql)?
+        .query_map(params![from, pull.repo, pull.number, kind], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (delivery, source_id, is_handled) in comments {
+        let Some(event) = event_of(&source_id, from) else { continue };
+        connection.execute(
+            "INSERT INTO deliveries (source_id, work, repo, number, kind, detail, created_at, read_at, handled_at, is_purged)
+             SELECT 'event:' || ?2 || ':' || ?3, ?3, repo, number, kind, detail, iif(?4, created_at, ?5),
+                 iif(?4, read_at, NULL), iif(?4, handled_at, NULL), is_purged FROM deliveries WHERE id = ?1
+             ON CONFLICT (source_id) DO UPDATE SET created_at = excluded.created_at, read_at = NULL, handled_at = NULL,
+                 wake_count = 0
+             WHERE excluded.handled_at IS NULL AND deliveries.handled_at IS NOT NULL",
+            params![delivery, event, to, is_handled, now],
+        )?;
+        if !is_handled {
+            // It counts as dealt with once the next agent has read it.
+            connection.execute("DELETE FROM handled WHERE event = ?1", [&event])?;
+            let sql = "UPDATE deliveries SET read_at = ifnull(read_at, ?2), handled_at = ?2 WHERE id = ?1";
+            connection.execute(sql, [delivery, now])?;
+        }
+    }
+    Ok(())
+}
+
 /// The agent of a work takes care of what it reads. The concierge has to say that it is done,
 /// and without one the user hears of everything.
 pub(crate) fn mark_read(connection: &Connection, session: i64, now: i64) -> Result<()> {

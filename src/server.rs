@@ -31,6 +31,7 @@ use crate::failures;
 use crate::ledger::{Ledger, PullKey, WorkCard};
 use crate::limits::Limit;
 use crate::linear::LinearState;
+use crate::moving::Lookout;
 use crate::notifier::{Notice, Outages, due, due_questions};
 use crate::opener;
 use crate::outbox::SendState;
@@ -114,6 +115,8 @@ pub struct AppState {
     pub is_trial: bool,
     /// Reads what the pull requests change.
     pub changes: Arc<changes::Reader>,
+    /// Looks at a pull request before an answer moves it.
+    pub lookout: Arc<Lookout>,
 }
 
 impl AppState {
@@ -774,7 +777,17 @@ async fn answer_question(
             return Err(ApiError(StatusCode::CONFLICT, reason.to_string()));
         }
     }
-    lock().answer_all(request.question, &request.seen, &request.answer, &pictures, now_ms())??;
+    // Before the ledger is locked for the answer. What does not move anything needs no answer of GitHub.
+    let pull = lock().pull_to_look_at(request.question, &request.answer)?;
+    let look = match pull {
+        Some(pull) => {
+            let look = state.lookout.look(&pull).await;
+            look.inspect_err(|error| eprintln!("github: could not look at {pull} before it moves: {error:#}")).ok()
+        }
+        None => None,
+    };
+    let AnswerRequest { question, seen, answer, .. } = &request;
+    lock().answer_after_look(*question, seen, answer, &pictures, look.as_ref(), now_ms())??;
     let is_held = lock().question(request.question)?.is_some_and(|question| question.is_held);
     if is_held && !is_taken(&state, request.question).await? {
         return Err(Refused::Unreachable.into());
@@ -1358,6 +1371,7 @@ mod tests {
                 key_file: path.with_file_name(app_key::FILE_NAME),
                 port: PORT,
                 changes: Arc::default(),
+                lookout: Arc::default(),
             };
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
@@ -2378,6 +2392,54 @@ mod tests {
         let (answered, ()) = tokio::join!(status(allow(&fixture, question)), hook);
         assert_eq!(answered, 204);
         assert_eq!(fixture.list("/api/board").await["questions"][0]["state"], "answered");
+    }
+
+    #[tokio::test]
+    async fn pull_moves_only_while_github_can_be_read() {
+        let mut fixture = Fixture::new().await;
+        std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
+        let gh = fixture.directory.path().join("gh");
+        let config = crate::config::Config { gh_path: gh.clone(), ..crate::config::tests::config() };
+        fixture.state.lookout = Arc::new(Lookout::new(config.clone()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        fixture.url = format!("http://{}", listener.local_addr().unwrap());
+        let app = router(fixture.state.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let work = add_work(&fixture, "block:1");
+        let status = crate::ledger::PullStatus { title: "Fix".into(), head: "a".into(), ..Default::default() };
+        let ask = |number: u32| {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let pull: PullKey = format!("acme/app#{number}").parse().unwrap();
+            ledger.register("Old list", &[crate::delivery::NewPull::new(pull.clone(), None)], 1).unwrap();
+            let look = crate::moving::Look::new(pull, status.clone(), &config);
+            ledger.ask_to_move(1, &look, "Because", 2).unwrap()
+        };
+        let answer = |question: i64, answer: Value| {
+            let body = json!({"question": question, "seen": [question], "answer": {"prompts": [answer]}});
+            send(&fixture, "/api/questions/answer", &body).header(app_key::HEADER, KEY)
+        };
+        let owned = || {
+            let board = fixture.state.ledger.lock().unwrap().board().unwrap();
+            board.iter().find(|card| card.id == work).unwrap().pulls.len()
+        };
+        let (first, second, third) = (ask(2), ask(3), ask(4));
+        write_program(&gh, "#!/bin/sh\nexit 1\n");
+        let refused = answer(first, json!({"choices": ["移す"]})).send().await.unwrap();
+        assert_eq!(refused.status(), 422);
+        assert!(refused.text().await.unwrap().contains("いまは GitHub で"));
+        assert_eq!(fixture.state.ledger.lock().unwrap().question(first).unwrap().unwrap().state, QuestionState::Open);
+        assert_eq!(super::tests::status(answer(second, json!({"choices": ["今のままにする"]}))).await, 204);
+        assert_eq!(super::tests::status(answer(third, json!({"choices": [], "text": "移していいよ"}))).await, 204);
+        assert_eq!(owned(), 1);
+        let read = r#"#!/bin/sh
+echo '{"data":{"p0":{"pullRequest":{"title":"Fix","state":"OPEN","mergeable":"MERGEABLE","headRefOid":"a","viewerDidAuthor":true,"createdAt":"2001-01-01T00:00:00Z","baseRefName":"main","baseRepository":{"nameWithOwner":"acme/app","defaultBranchRef":{"name":"main"}},"files":{"pageInfo":{"hasNextPage":false},"nodes":[]},"commits":{"nodes":[]}}}}}'
+"#;
+        write_program(&gh, read);
+        assert_eq!(super::tests::status(answer(first, json!({"choices": ["移す"]}))).await, 204);
+        assert_eq!(owned(), 2);
+        let questions = fixture.list("/api/board").await["questions"].take();
+        let moved = questions.as_array().unwrap().iter().find(|question| question["id"] == first).unwrap();
+        assert_eq!(moved["moving"]["outcome"]["is_moved"], true);
     }
 
     #[tokio::test]

@@ -406,6 +406,7 @@ pub(crate) mod tests {
                 ticket: None,
             }),
             build: None,
+            moving: None,
             depth: None,
             follows: None,
             tool: None,

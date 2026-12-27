@@ -9,6 +9,7 @@ use crate::closing;
 use crate::delivery::{self, Step};
 use crate::documents::{self, DocumentRef};
 use crate::ledger::{Check, DeliveryKind, Ledger, PullKey, failure_id};
+use crate::moving::{self, Look, MovePlan};
 use crate::outbox::{self, Draft, SendState, Sending};
 use crate::pictures;
 use crate::projects::TaskState;
@@ -47,6 +48,8 @@ pub enum QuestionKind {
     Send,
     /// Whether the build of a project may start.
     Build,
+    /// Whether a pull request goes to the work of the agent that asks.
+    Move,
     /// Something that the agent decided and the user should understand later. It waits for nothing.
     Lesson,
 }
@@ -191,6 +194,8 @@ pub struct NewQuestion {
     pub draft: Option<Draft>,
     #[serde(default)]
     pub build: Option<BuildPlan>,
+    #[serde(default)]
+    pub moving: Option<MovePlan>,
     /// Only for a lesson.
     #[serde(default)]
     pub depth: Option<Depth>,
@@ -229,6 +234,7 @@ pub fn about_lesson(depth: Depth, title: String, text: String, reason: String) -
         panels: vec![],
         draft: None,
         build: None,
+        moving: None,
         depth: Some(depth),
         follows: None,
         tool: None,
@@ -262,6 +268,7 @@ pub fn about_build(plan: BuildPlan, background: String, advice: String) -> NewQu
         panels: vec![],
         draft: None,
         build: Some(plan),
+        moving: None,
         depth: None,
         follows: None,
         tool: None,
@@ -832,6 +839,19 @@ impl Ledger {
         pictures: &[Vec<u8>],
         now: i64,
     ) -> Result<Result<(), Refused>> {
+        self.answer_after_look(question, seen, answer, pictures, None, now)
+    }
+
+    /// `look` is what GitHub just said about the pull request that the answer moves. Without it, none moves.
+    pub fn answer_after_look(
+        &mut self,
+        question: i64,
+        seen: &[i64],
+        answer: &Answer,
+        pictures: &[Vec<u8>],
+        look: Option<&Look>,
+        now: i64,
+    ) -> Result<Result<(), Refused>> {
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(Stored { question, held_at }) = find(&transaction, question)? else {
             return Ok(Err(Refused::NotOpen));
@@ -844,6 +864,9 @@ impl Ledger {
         }
         if question.is_held && held_at.is_none_or(|held_at| now - held_at > HOLD_LIMIT_MS) {
             return Ok(Err(Refused::Unreachable));
+        }
+        if look.is_none() && moving::pull_to_move(&question, answer).is_some() {
+            return Ok(Err(Refused::Invalid(moving::UNSURE)));
         }
         transaction.execute(
             "UPDATE questions SET state = 'answered', answer = ?2, answered_by = 'user', ended_at = ?3 WHERE id = ?1",
@@ -864,6 +887,10 @@ impl Ledger {
             }
             (QuestionKind::Build, Answer::Prompts(answers)) => {
                 settle_build(&transaction, &question, answers, now)?;
+                true
+            }
+            (QuestionKind::Move, _) => {
+                moving::settle(&transaction, &question, answer, look, now)?;
                 true
             }
             (QuestionKind::MergeFailed, Answer::Prompts(answers)) => {
@@ -935,6 +962,7 @@ impl Ledger {
             panels: vec![],
             draft: None,
             build: None,
+            moving: None,
             depth: None,
             follows: None,
             tool: None,
@@ -1076,7 +1104,9 @@ impl Ledger {
         if question.sending.as_ref().is_some_and(|sending| sending.state == SendState::Unknown) {
             bail!("nobody knows whether the message went out. The user has to look first");
         }
-        if question.is_held || !matches!(question.content.kind, QuestionKind::Question | QuestionKind::Send) {
+        let is_of_agent =
+            matches!(question.content.kind, QuestionKind::Question | QuestionKind::Send | QuestionKind::Move);
+        if question.is_held || !is_of_agent {
             bail!("only a question or a draft of the agent can be withdrawn");
         }
         if !close(&self.connection, question.id, now)? {
@@ -1273,6 +1303,7 @@ pub(crate) mod tests {
             panels: vec![],
             draft: None,
             build: None,
+            moving: None,
             depth: None,
             follows: None,
             tool: None,

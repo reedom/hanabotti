@@ -712,7 +712,11 @@ pub(crate) fn insert_pull(connection: &Connection, work: i64, new: &NewPull) -> 
             "INSERT INTO pulls (repo, number, work, ticket, reach, last) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![pull.repo, pull.number, work, ticket, word(reach)?, word(last)?],
         )
-        .with_context(|| format!("{pull} is already registered, or work {work} does not exist"))?;
+        .with_context(|| {
+            format!(
+                "{pull} is already registered, or work {work} does not exist. If another work has it, an agent asks the user for it with \"hanabotti pr move {pull}\""
+            )
+        })?;
     build::go_on(connection, work)?;
     Ok(())
 }

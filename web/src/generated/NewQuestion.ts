@@ -3,6 +3,7 @@ import type { Blocks } from "./Blocks";
 import type { BuildPlan } from "./BuildPlan";
 import type { Depth } from "./Depth";
 import type { Draft } from "./Draft";
+import type { MovePlan } from "./MovePlan";
 import type { Panel } from "./Panel";
 import type { Prompt } from "./Prompt";
 import type { PullKey } from "./PullKey";
@@ -14,7 +15,7 @@ export type NewQuestion = { kind: QuestionKind, pull: PullKey | null, title: str
 /**
  * What happens after the answer.
  */
-effect: string, background: string, advice: string, prompts: Array<Prompt>, panels: Array<Panel>, draft: Draft | null, build: BuildPlan | null, 
+effect: string, background: string, advice: string, prompts: Array<Prompt>, panels: Array<Panel>, draft: Draft | null, build: BuildPlan | null, moving: MovePlan | null, 
 /**
  * Only for a lesson.
  */

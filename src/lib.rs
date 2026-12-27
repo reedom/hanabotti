@@ -27,6 +27,7 @@ pub mod limits;
 pub mod linear;
 pub mod logins;
 pub mod monitor;
+pub mod moving;
 pub mod notifier;
 pub mod opener;
 pub mod orca;

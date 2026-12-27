@@ -4,6 +4,7 @@ use std::process::{Command, Output, Stdio};
 
 use hanabotti::delivery::Step;
 use hanabotti::ledger::{DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus};
+use hanabotti::moving::Look;
 use hanabotti::questions::{Answer, BuildPlan, NewQuestion, PromptAnswer, QuestionKind, ToolCall};
 use serde_json::Value;
 
@@ -439,6 +440,62 @@ fn added_pull_keeps_the_reach() {
     ] {
         assert!(!add(pull, like, session).status.success(), "{pull} {like}");
     }
+    assert_eq!(pulls(&database).len(), 2);
+}
+
+#[test]
+fn agent_asks_the_user_for_a_pull_of_another_work() {
+    let (_directory, database, mut ledger, session) = managed();
+    json(&run(&database, None, &["work", "add", "Old list", "--pull", "acme/app#2"]));
+    let add = |pull: &str| {
+        let output = run(&database, Some(session), &["pr", "add", pull, "--like", "acme/app#1"]);
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(add("acme/app#2").contains("hanabotti pr move acme/app#2"));
+    assert!(add("acme/app#6").contains("hanabotti pr move acme/app#6"));
+    let ask = |session, pull: &str, input: &str| run_with_input(&database, session, &["pr", "move", pull], input);
+    let reason = r#"{"reason": "The label is part of it"}"#;
+    for (session, pull, input) in [
+        (None, "acme/app#2", reason),
+        (Some(session), "acme/app#8", reason),
+        (Some(session), "acme/app#9", reason),
+        (Some(session), "acme/app#1", reason),
+        (Some(session), "acme/app#3", reason),
+        (Some(session), "acme/app#2", r#"{"reason": " "}"#),
+        (Some(session), "acme/app#2", r#"{"reason": "x", "choices": ["移す"]}"#),
+        (Some(session), "acme/app#2", ""),
+    ] {
+        assert!(!ask(session, pull, input).status.success(), "{pull} {input}");
+    }
+    assert!(ledger.questions().unwrap().is_empty());
+
+    // Any spelling of the repository means the same.
+    assert_eq!(json(&ask(Some(session), "Acme/App#2", reason)), serde_json::json!({"question": 1}));
+    let again = ask(Some(session), "acme/app#2", reason);
+    assert!(String::from_utf8_lossy(&again.stderr).contains("question 1"));
+    let question = ledger.question(1).unwrap().unwrap().content;
+    assert_eq!((question.kind, question.moving.unwrap().from), (QuestionKind::Move, Some(2)));
+    for input in [r#"{"choices": ["移す"]}"#, r#"{"text": "Yes"}"#] {
+        assert!(!run_with_input(&database, Some(session), &["answer", "1"], input).status.success(), "{input}");
+    }
+
+    let status = PullStatus { title: "Fix".into(), head: "a".into(), ..PullStatus::default() };
+    let look = Look { pull: "acme/app#2".parse().unwrap(), status, reach: Step::Qa, last: Step::Qa };
+    ledger.answer_after_look(1, &[1], &pick("移す"), &[], Some(&look), 3).unwrap().unwrap();
+    let news = json(&run(&database, Some(session), &["inbox"]))["deliveries"][0].take();
+    assert_eq!((&news["kind"], &news["choices"][0]), (&"answered".into(), &"移す".into()));
+    assert_eq!((&news["user_text"], &news["result"]["is_moved"]), (&"Thanks".into(), &true.into()));
+    assert!(news["result"]["text"].as_str().unwrap().contains("元の仕事「Old list」は"));
+    assert!(news["rule"].as_str().unwrap().contains("pr ready"));
+    // The work that is left without anything has ended.
+    let status = json(&run(&database, None, &["status"]));
+    assert_eq!(status["works"].as_array().unwrap().len(), 1);
+    assert_eq!(status["works"][0]["pulls"].as_array().unwrap().len(), 2);
+
+    let old = json(&ask(Some(session), "acme/app#6", reason));
+    ledger.answer(old["question"].as_i64().unwrap(), &pick("今のままにする"), 4).unwrap().unwrap();
+    let news = json(&run(&database, Some(session), &["inbox"]))["deliveries"][0].take();
+    assert_eq!((&news["choices"][0], &news["result"]), (&"今のままにする".into(), &Value::Null));
     assert_eq!(pulls(&database).len(), 2);
 }
 

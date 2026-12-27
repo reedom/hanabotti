@@ -991,10 +991,12 @@ fn history(questions: &[Question]) -> String {
             .collect();
         let pictures =
             (!pictures.is_empty()).then(|| format!("オーナーの画像（doc save の番号 {}）", pictures.join("、")));
+        let outcome = question.content.moving.as_ref().and_then(|plan| plan.outcome.as_ref());
         let answers: Vec<&str> = match &question.answer {
             Some(Answer::Prompts(answers)) => answers
                 .iter()
                 .flat_map(|answer| answer.choices.iter().chain([&answer.text]).map(String::as_str))
+                .chain(outcome.map(|outcome| outcome.text.as_str()))
                 .chain(pictures.as_deref())
                 .collect(),
             Some(Answer::Send { text, .. }) => {
@@ -3421,6 +3423,7 @@ esac"#;
             panels: vec![],
             draft: None,
             build: None,
+            moving: None,
             depth: None,
             follows: None,
             tool: None,

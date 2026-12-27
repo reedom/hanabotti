@@ -27,7 +27,7 @@ function question(id: number, changes: Partial<Question> = {}): Question {
     advice: "",
     prompts: [],
     panels: [],
-    draft: null, build: null,
+    draft: null, build: null, moving: null,
     depth: null, follows: null,
     documents: [],
     pictures: [],
