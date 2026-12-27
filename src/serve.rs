@@ -23,6 +23,7 @@ use crate::ledger::Ledger;
 use crate::linear::{self, LinearState};
 use crate::logins;
 use crate::monitor;
+use crate::moving::Lookout;
 use crate::notifier::Outages;
 use crate::outbox::{self, Approved, PostError, Posting, Sent, Service};
 use crate::place;
@@ -105,6 +106,7 @@ pub(crate) async fn serve(config: Config, listener: TcpListener, controls: Route
         port,
         is_trial: place::trial().is_some(),
         changes: Arc::new(Reader::new(Some(Gh { path: config.gh_path.clone(), can_write: false }))),
+        lookout: Arc::new(Lookout::new(config.clone())),
     };
     let app = server::router(state.clone()).merge(controls);
     let receive = async {

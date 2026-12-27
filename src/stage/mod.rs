@@ -169,6 +169,7 @@ async fn film(folder: &Folder, marker: &Marker, listener: TcpListener, scene: Sc
         port: marker.port,
         is_trial: false,
         changes: play.changes.clone(),
+        lookout: Arc::default(),
     };
     story::prepare(&mut play, scene, now_ms()).await?;
     let (calls, called) = mpsc::channel(1);

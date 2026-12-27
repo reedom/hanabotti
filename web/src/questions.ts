@@ -211,7 +211,11 @@ function describe(question: Question, answer: Answer): string {
   }
   const pictures = question.pictures.length > 0 ? `画像 ${question.pictures.length} 枚` : "";
   const answers = answer.prompts.map(({ choices, text }) => [...choices, text, pictures].filter(Boolean).join("、"));
-  return `${answers.join(" / ")} と回答`;
+  const said = `${answers.join(" / ")} と回答`;
+  const { moving } = question;
+  if (!moving?.outcome) return said;
+  const [done, refused] = moving.from === null ? ["加えた", "加えなかった"] : ["移した", "移さなかった"];
+  return `${said}。${moving.outcome.is_moved ? done : `条件が合わず、${refused}`}`;
 }
 
 /** Null while the question is open. */

@@ -222,6 +222,7 @@ fn answer_text(answer: &Answer) -> String {
 fn question_text(content: &NewQuestion, answer: Option<&Answer>, talk: &[String]) -> String {
     let answer = answer.map(answer_text).filter(|text| !text.is_empty()).map(|text| format!("答え: {text}"));
     let mut texts: Vec<&str> = answer.iter().map(String::as_str).collect();
+    texts.extend(content.moving.iter().filter_map(|plan| plan.outcome.as_ref()).map(|outcome| outcome.text.as_str()));
     texts.extend([content.background.as_str(), &content.advice, &content.effect]);
     for prompt in &content.prompts {
         if prompt.text != content.title {

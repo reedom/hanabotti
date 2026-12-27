@@ -7,6 +7,7 @@ import type { Depth } from "./Depth";
 import type { DocumentRef } from "./DocumentRef";
 import type { Draft } from "./Draft";
 import type { Message } from "./Message";
+import type { MovePlan } from "./MovePlan";
 import type { Panel } from "./Panel";
 import type { Prompt } from "./Prompt";
 import type { PullKey } from "./PullKey";
@@ -40,7 +41,7 @@ sending: Sending | null, created_at: number, ended_at: number | null, kind: Ques
 /**
  * What happens after the answer.
  */
-effect: string, background: string, advice: string, prompts: Array<Prompt>, panels: Array<Panel>, draft: Draft | null, build: BuildPlan | null, 
+effect: string, background: string, advice: string, prompts: Array<Prompt>, panels: Array<Panel>, draft: Draft | null, build: BuildPlan | null, moving: MovePlan | null, 
 /**
  * Only for a lesson.
  */

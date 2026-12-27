@@ -423,6 +423,7 @@ mod tests {
                 panels: vec![],
                 draft: Some(draft),
                 build: None,
+                moving: None,
                 depth: None,
                 follows: None,
                 tool: None,

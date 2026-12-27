@@ -530,6 +530,7 @@ export function QuestionCard({
             texts={[work, question.title, result ?? note ?? question.effect]}
             first={question.pull && pull ? { url: pullUrl(question.pull), name: pull, isNumber: true } : null}
           />
+          {question.moving?.outcome && <p className="text"><b>結果: </b><Visible text={question.moving.outcome.text} /></p>}
           {question.background && <p className="text"><Linked text={question.background} /></p>}
           {question.pull && <p><a href={changesUrl(question.pull)} target="_blank" rel="noreferrer">{pull} で何が変わったか</a></p>}
           {question.action && <Action action={question.action} />}

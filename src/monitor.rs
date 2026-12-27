@@ -108,10 +108,7 @@ pub(crate) async fn poll<S: PullSource + Merging + Comments>(
             continue;
         }
         let before = known.iter().find(|(known, _)| *known == pull).and_then(|(_, status)| status.as_ref());
-        if after.is_conflicting.is_none() {
-            after.is_conflicting =
-                before.filter(|before| before.head == after.head).and_then(|before| before.is_conflicting);
-        }
+        after.fill_conflict(before);
         let mut stuck = ledger.record_checks(&pull, &after, FAILURES_LIMIT)?;
         if after.state != PullState::Open {
             stuck.clear();
@@ -757,6 +754,7 @@ mod tests {
             panels: vec![],
             draft: None,
             build: None,
+            moving: None,
             depth: None,
             follows: None,
             tool: None,
@@ -928,6 +926,7 @@ mod tests {
             panels: vec![],
             draft: None,
             build: None,
+            moving: None,
             depth: None,
             follows: None,
             tool: None,
