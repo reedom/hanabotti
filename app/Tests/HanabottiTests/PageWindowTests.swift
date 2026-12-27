@@ -6,7 +6,7 @@ import WebKit
 /// Otherwise the Tab key stops only at text fields, unless the settings of the Mac say more.
 @MainActor
 @Test func tabKeyReachesButtonsAndLinks() throws {
-    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onNoticeSettings: {}, onClose: {})
+    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onBrowser: { _ in }, onNoticeSettings: {}, onClose: {})
     let webView = try #require(page.window.contentView as? WKWebView)
     #expect(webView.configuration.preferences.tabFocusesLinks)
 }
@@ -14,7 +14,7 @@ import WebKit
 /// With a stream for each page, WebKit has no connection left for anything else from the sixth page on.
 @MainActor
 @Test(.timeLimit(.minutes(1))) func pageHearsWhatTheAppHears() async throws {
-    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onNoticeSettings: {}, onClose: {})
+    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onBrowser: { _ in }, onNoticeSettings: {}, onClose: {})
     let webView = try #require(page.window.contentView as? WKWebView)
     webView.loadHTMLString(
         """
@@ -34,7 +34,7 @@ import WebKit
 
 @MainActor
 @Test(.timeLimit(.minutes(1))) func pageThatLoadsLaterKnowsThePermission() async throws {
-    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onNoticeSettings: {}, onClose: {})
+    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onBrowser: { _ in }, onNoticeSettings: {}, onClose: {})
     let webView = try #require(page.window.contentView as? WKWebView)
     page.show(.refused)
     webView.loadHTMLString(
@@ -54,7 +54,7 @@ import WebKit
 /// Far off the screen. It never comes to the front, so each press is the first one in a window behind others.
 @MainActor
 private func pageBehindOthers() async throws -> (NSWindow, WKWebView) {
-    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onNoticeSettings: {}, onClose: {})
+    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onBrowser: { _ in }, onNoticeSettings: {}, onClose: {})
     let webView = try #require(page.window.contentView as? WKWebView)
     page.window.setFrame(NSRect(x: -20000, y: -20000, width: 400, height: 300), display: true)
     page.window.orderBack(nil)

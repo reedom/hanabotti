@@ -13,6 +13,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     let window: NSWindow
     private let webView: WKWebView
+    private let menu: PageMenu
     private let client: ServiceClient
     private let onLink: (PagePlace) -> Void
     private let onClose: () -> Void
@@ -25,7 +26,8 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     var onNoFullScreen: () -> Void = {}
 
     init(
-        client: ServiceClient, onLink: @escaping (PagePlace) -> Void, onNoticeSettings: @escaping () -> Void,
+        client: ServiceClient, onLink: @escaping (PagePlace) -> Void,
+        onBrowser: @escaping (DocumentAddress) -> Void, onNoticeSettings: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
         self.client = client
@@ -47,7 +49,12 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             WKUserScript(
                 source: "window.hanabottiEvents = new EventTarget();", injectionTime: .atDocumentStart,
                 forMainFrameOnly: true))
-        webView = PageView(frame: .zero, configuration: configuration)
+        let menu = PageMenu(origin: ServiceClient.origin, onOpen: onBrowser)
+        menu.listen(in: configuration.userContentController)
+        self.menu = menu
+        let view = PageView(frame: .zero, configuration: configuration)
+        view.onMenu = { menu.edit($0) }
+        webView = view
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 820, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
@@ -128,6 +135,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     func discard() {
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Self.handler, contentWorld: .page)
+        menu.forget(in: webView.configuration.userContentController)
         title = nil
         address = nil
     }
