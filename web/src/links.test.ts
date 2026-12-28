@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PullCard } from "./generated/PullCard";
 import type { WorkCard } from "./generated/WorkCard";
-import { aroundNumber, besideThePage, knownAbout, knownIn, numbersIn, withLinks } from "./links";
+import { ADDRESS, aroundNumber, besideThePage, knownAbout, knownIn, numbersIn, withLinks } from "./links";
 
 const pull = (repo: string, number: number): PullCard => ({
   repo, number, ticket: null, title: "", state: "open", checks: [], is_conflicting: false, review: null, doing: "", doing_at: null, needs_user: false,
@@ -185,4 +185,11 @@ describe("質問の番号", () => {
     const text = "質問 198 と質問 3 件。";
     expect(withLinks(text, known).map((part) => (typeof part === "string" ? part : part.name)).join("")).toBe(text);
   });
+});
+
+test("letters that an address can have, and those that it can end with", () => {
+  const letters = Array.from({ length: 0x180 }, (_, code) => String.fromCharCode(code)).filter((letter) => !/[a-zA-Z0-9]/.test(letter));
+  const goesOn = (end: string) => letters.filter((letter) => ("https://a.test/x" + letter + end).split(ADDRESS)[1] === `https://a.test/x${letter}${end}`).join("");
+  expect(goesOn("y")).toBe("!#$%&*+,-./:;=?@[\\]^_`{|}~");
+  expect(goesOn("")).toBe("#$%&*+-/=@[\\]^_`{|}~");
 });
