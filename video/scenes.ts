@@ -5,10 +5,16 @@ export type Scene = {
   /** A new line starts the second one. */
   caption: string;
   /** Made up, not filmed. The scenes that follow each other with the same picture go on in it. */
-  drawn?: "terminal" | "end";
+  drawn?: "opening" | "terminal" | "end";
 };
 
+const WHAT_IT_IS = "AI に任せた仕事を、あなたの判断が要るところだけに絞って届ける Mac アプリ";
+
+/** Its first picture is the cover wherever the video is posted, so it is there from the start. */
+const OPENING: Scene = { name: "opening", seconds: 1.5, caption: WHAT_IT_IS, drawn: "opening" };
+
 export const SHORT: Scene[] = [
+  OPENING,
   { name: "terminal", seconds: 6, caption: "AI を何体も動かすと、見回りが仕事になる", drawn: "terminal" },
   { name: "list", seconds: 5, caption: "だれが何をしているか、1 画面で分かる" },
   { name: "question", seconds: 14.5, caption: "質問は 1 か所に届く。答えるだけで、仕事が進む" },
@@ -16,10 +22,11 @@ export const SHORT: Scene[] = [
   { name: "reach", seconds: 8, caption: "どこまで任せるかは、自分で決める" },
   { name: "lesson", seconds: 6, caption: "任せても、後から理解が追いつく" },
   { name: "empty", seconds: 3.5, caption: "答えるものが無ければ、離れていていい" },
-  { name: "end", seconds: 6.5, caption: "AI に任せた仕事を、あなたの判断が要るところだけに絞って届ける Mac アプリ", drawn: "end" },
+  { name: "end", seconds: 5, caption: WHAT_IT_IS, drawn: "end" },
 ];
 
 export const LONG: Scene[] = [
+  OPENING,
   { name: "terminal", seconds: 4, caption: "AI を何体も動かすと、見回りが仕事になる", drawn: "terminal" },
   { name: "unseen", seconds: 4, caption: "どれが止まっているのか、タブを開くまで分からない", drawn: "terminal" },
   { name: "list", seconds: 4.6, caption: "hanabotti は、任せた仕事を 1 つの画面に並べる" },
@@ -43,6 +50,6 @@ export const LONG: Scene[] = [
   { name: "reach", seconds: 9.5, caption: "止めておいた PR も、後から先へ進められる" },
   { name: "decided", seconds: 3.7, caption: "細かいことは、エージェントが決めて進める" },
   { name: "lesson", seconds: 8, caption: "何をなぜ決めたかは、後で読める" },
-  { name: "end", seconds: 6.2, caption: "AI に任せた仕事を、あなたの判断が要るところだけに絞って届ける Mac アプリ", drawn: "end" },
+  { name: "end", seconds: 4.7, caption: WHAT_IT_IS, drawn: "end" },
   { name: "terminals", seconds: 4.2, caption: "Rex、Orca、cmux、tmux のどれでも動く", drawn: "end" },
 ];

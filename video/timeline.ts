@@ -8,6 +8,9 @@ export type Piece = { scene: string; start: number; end: number; speed: number; 
 /** More than this, and the viewer does not get to the end. */
 const LETTERS_PER_SECOND = 6.5;
 
+/** How long the picture takes to get dark. */
+const FADE = 0.25;
+
 export const ease = (part: number) => { const x = Math.min(1, Math.max(0, part)); return x * x * (3 - 2 * x); };
 const lengthOf = ({ from, to }: Part) => to - from;
 const sum = (numbers: number[]) => numbers.reduce((total, one) => total + one, 0);
@@ -42,6 +45,17 @@ export function filmAt(pieces: Piece[], at: number): number | null {
   return film && Math.min(film.to, film.from + (at - start) * speed);
 }
 
+/** 1 is all dark. Only where a drawn scene and the filmed ones meet, and at the end. The opening goes over without it. */
+export function darknessAt(scenes: Scene[], pieces: Piece[], at: number): number {
+  const { scene } = pieceAt(pieces, at);
+  const drawn = scenes.find(({ name }) => name === scene)?.drawn;
+  if (!drawn || drawn === "opening") return 0;
+  const own = pieces.filter((piece) => scenes.some((one) => one.name === piece.scene && one.drawn === drawn));
+  const [{ start }, { end }] = [own[0], own[own.length - 1]];
+  const isAfterOpening = scenes.some((one) => one.drawn === "opening") && start === pieces[0].end;
+  return 1 - ease(Math.min(isAfterOpening ? FADE : at - start, end - at) / FADE);
+}
+
 function stamp(seconds: number): string {
   // Before it is split, because the sum of the scenes may be a little less than a whole second.
   const all = Math.round(seconds * 1000);
@@ -53,11 +67,13 @@ function stamp(seconds: number): string {
 /** As an SRT file. */
 export function subtitles(scenes: Scene[]): string {
   let start = 0;
-  const entries = scenes.map(({ name, seconds, caption }, index) => {
-    if (caption.length / seconds > LETTERS_PER_SECOND) throw new Error(`${name}: ${caption.length} letters are too many for ${seconds} seconds`);
+  const entries = scenes.flatMap(({ name, seconds, caption, drawn }) => {
+    // Who has read a part of it in the opening goes on at the end.
+    const shown = sum(scenes.filter((scene) => scene.caption === caption).map((scene) => scene.seconds));
+    if (caption.length / shown > LETTERS_PER_SECOND) throw new Error(`${name}: ${caption.length} letters are too many for ${seconds} seconds`);
     const from = start;
     start += seconds;
-    return `${index + 1}\n${stamp(from)} --> ${stamp(start)}\n${caption}\n`;
+    return drawn === "opening" ? [] : [`${stamp(from)} --> ${stamp(start)}\n${caption}\n`];
   });
-  return entries.join("\n");
+  return entries.map((entry, index) => `${index + 1}\n${entry}`).join("\n");
 }
