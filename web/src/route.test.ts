@@ -9,7 +9,7 @@ import { heightsOf, rangeText, routeOf, stopOf, ticketsWithoutTask } from "./rou
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60_000;
 
-const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `作業${id}`, note: "", state: "stopped", after: [], tickets: [], pulls: [], question: null, reach: null, paths: [], ahead: null, is_called: false, updated_at: NOW, ...more });
+const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `作業${id}`, note: "", state: "stopped", after: [], tickets: [], pulls: [], question: null, waits: [], is_released: false, reach: null, paths: [], ahead: null, is_called: false, updated_at: NOW, ...more });
 
 const pull = (number: number, more: Partial<PullCard> = {}): PullCard => ({
   repo: "a/b", number, ticket: null, title: `PR ${number}`, state: "open", checks: [{ name: "test", state: "running", url: "" }], is_conflicting: false, review: null, doing: "", doing_at: null,
@@ -32,6 +32,14 @@ const route = (own: WorkCard, others: WorkCard[] = [], questions: Question[] = [
 };
 const marks = (own: WorkCard) => Object.fromEntries(route(own).groups.flatMap(({ rows }) => rows.map((row) => [row.task.id, row.mark])));
 const ids = (own: WorkCard) => route(own).groups.map(({ rows, stops }) => [rows.map((row) => row.task.id), stops.map((stop) => stop.pull.number)]);
+
+it("tells what a stopped task waits for, and does not call it the next one", () => {
+  const waits = [{ awaited: { kind: "date" as const, date: "2027-01-07" }, is_over: false }];
+  const own = build([task(1, { note: "測る", waits }), task(2, { is_released: true }), task(3, { note: "まだ" })], [], {}, 2, null);
+  expect(marks(own)).toEqual({ 1: "later", 2: "next", 3: "next" });
+  const texts = route(own).groups.flatMap(({ rows }) => rows.map((row) => [row.task.id, row.text]));
+  expect(Object.fromEntries(texts)).toEqual({ 1: "1/7 を待っている", 2: "続きを始めるのを待っている", 3: "まだ" });
+});
 
 describe("stopOf", () => {
   const at = (more: Partial<PullCard>) => {

@@ -574,6 +574,7 @@ mod tests {
     use crate::questions::tests::sorting;
     use crate::questions::{Depth, PromptAnswer, about_lesson};
     use crate::replies::NewReply;
+    use crate::waits::WaitsFor;
 
     const ALL: usize = 1_000;
 
@@ -634,9 +635,11 @@ mod tests {
             after: vec![],
             tickets: vec![],
             question: None,
+            waits_for: vec![],
             paths: Some(vec![]),
         };
         let of_build = ledger.add_task(build, &task, 40).unwrap();
+        let task = NewTask { waits_for: vec![WaitsFor::Other("the answer".into())], ..task };
         let of_project = ledger.add_task(home, &task, 41).unwrap();
         let status = crate::ledger::PullStatus {
             title: "zeta pull".into(),

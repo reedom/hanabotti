@@ -11,7 +11,7 @@ import { byState, changedOn, dueLabel, inTurnOrder, parentOf, projectId, readSta
 const NOW = new Date(2026, 11, 23, 15, 0).getTime();
 const HOUR = 3_600_000;
 
-const task = (id: number, state: Task["state"], updated_at = NOW): Task => ({ id, title: `task ${id}`, note: "", state, after: [], tickets: [], pulls: [], question: null, reach: null, paths: [], ahead: null, is_called: false, updated_at });
+const task = (id: number, state: Task["state"], updated_at = NOW): Task => ({ id, title: `task ${id}`, note: "", state, after: [], tickets: [], pulls: [], question: null, waits: [], is_released: false, reach: null, paths: [], ahead: null, is_called: false, updated_at });
 
 const thread = (id: number, turn: Thread["turn"], due: string | null): Thread => ({
   id,

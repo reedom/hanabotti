@@ -463,7 +463,7 @@ mod tests {
         let single = ledger.add_work("Label", 1).unwrap();
         ledger.add_pull(single, &pull(6), None).unwrap();
         let path = directory.path().join("data/test.db");
-        ledger.connection.execute_batch(&format!("{UNDO} PRAGMA user_version = 51;")).unwrap();
+        ledger.connection.execute_batch(&format!("{}{UNDO} PRAGMA user_version = 51;", crate::waits::UNDO)).unwrap();
         drop(ledger);
         let ledger = Ledger::open(&path).unwrap();
         let by = [1, 2, 3, 4, 5, 6, 7].map(|number| reach(&ledger, number).1);

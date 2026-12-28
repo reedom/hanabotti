@@ -5,6 +5,7 @@ import { linearUrl, pullUrl } from "./labels";
 import { Linked } from "./Linked";
 import { keyOf, rangeText, type Row, type Stop } from "./route";
 import { Asking } from "./TicketList";
+import { Waiting } from "./Waiting";
 import { breakdownOf, clock, happeningsOf, KIND_TEXTS, lengthText, scaleOf, spanOf, sumsOf, type TimeRow } from "./timeline";
 
 /** What there is to say about one task, or about a pull request without any. */
@@ -24,6 +25,7 @@ export function Details({ row, stops, time, workspace, isHeaded = false, childre
           {question !== null && <Asking question={question} />}
         </p>
       ))}
+      {row?.waits && <Waiting waits={row.waits} />}
       {row && row.task.question !== null && <p><Asking question={row.task.question} /></p>}
       {children}
     </div>
@@ -43,7 +45,7 @@ export function OneTask({ row, stops, time, times, width, workspace, now, childr
   const span = spanOf(time);
   const scale = span && scaleOf([time], width, now, span);
   const happenings = happeningsOf(row?.task.id ?? null, own.map(({ pull }) => pull), times, now);
-  const hasDetails = stops.length > 0 || Boolean(children) || Boolean(row && (row.task.note || row.subagents.length > 0 || row.task.question !== null));
+  const hasDetails = stops.length > 0 || Boolean(children) || Boolean(row && (row.task.note || row.subagents.length > 0 || row.waits || row.task.question !== null));
   return (
     <article className="one-task" data-part={row ? `作業 ${row.task.id}` : own.map(({ pull }) => `PR ${keyOf(pull)}`).join("、")}>
       <h4>{row ? <Linked text={row.task.title} /> : own[0]?.pull.title || time.key}</h4>

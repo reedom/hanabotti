@@ -6,6 +6,7 @@ import type { Task } from "./generated/Task";
 import type { WorkCard } from "./generated/WorkCard";
 import { endText, isFailing, isWithin, STEP_NAMES, STEPS } from "./labels";
 import { choicesOf, ownRangeOf } from "./pullRows";
+import { type Wait, waitsOf, waitText } from "./waits";
 
 /** Tasks that ended earlier are folded. */
 const FRESH_MS = 24 * 60 * 60_000;
@@ -34,6 +35,8 @@ export type Row = {
   task: Task;
   mark: TaskMark;
   subagents: Subagent[];
+  /** Null when nobody has said what it waits for. */
+  waits: Wait[] | null;
   /** Where the user or another task made it stop, unlike the rest. */
   own: string | null;
   /** What the row says below the title. */
@@ -100,7 +103,8 @@ function ownEndOf(task: Task, pulls: PullCard[]): string | null {
   return own.map(({ number, reach }) => `#${number} だけ ${STEP_NAMES[reach]}まで`).join("、") || null;
 }
 
-function rowOf(task: Task, tasks: Task[], pulls: Map<string, PullCard>, running: Subagent[]): Row {
+function rowOf(task: Task, tasks: Task[], pulls: Map<string, PullCard>, running: Subagent[], now: number): Row {
+  const waits = waitsOf(task, now);
   const subagents = running.filter((one) => one.task === task.id);
   const hasStarted = (one: Task) => one.state === "done" || one.state === "running" || livePulls(one, pulls).length > 0;
   const needed = tasks.filter(({ id, state }) => task.after.includes(id) && state !== "done");
@@ -109,16 +113,17 @@ function rowOf(task: Task, tasks: Task[], pulls: Map<string, PullCard>, running:
     if (task.state === "running") return "working";
     if (task.state === "waiting") return "asking";
     if (hasStarted(task)) return "done";
-    return needed.every(hasStarted) ? "next" : "later";
+    return needed.every(hasStarted) && !waits?.length ? "next" : "later";
   };
   const text = () => {
     if (task.state === "done") return task.tickets.join("、");
     if (task.is_called) return "番が来た。まもなく始まる";
     if (task.state === "stopped" && task.ahead !== null) return `枠を待っている（前に ${task.ahead} 件）`;
     if (task.state === "stopped" && needed.length > 0) return needed.length === 1 ? `「${needed[0]?.title}」が終わると始まる` : `ほかの作業 ${needed.length} 件が終わると始まる`;
+    if (waits) return waitText(waits);
     return task.note || task.tickets.join("、");
   };
-  return { task, mark: mark(), subagents, own: ownEndOf(task, livePulls(task, pulls)), text: text() };
+  return { task, mark: mark(), subagents, waits, own: ownEndOf(task, livePulls(task, pulls)), text: text() };
 }
 
 /** Tasks that share a pull request are together, also if they share it only through another task. */
@@ -184,7 +189,7 @@ export function routeOf({ build, works, questions, limit, now }: { build: WorkCa
   if (tasks.length === 0) return null;
   const pulls = new Map(build.pulls.map((pull) => [keyOf(pull), pull]));
   const running = build.session?.subagents ?? [];
-  const rows = tasks.map((task) => rowOf(task, tasks, pulls, running));
+  const rows = tasks.map((task) => rowOf(task, tasks, pulls, running, now));
   const groups = groupsOf(rows, pulls, questions).sort((left, right) => rank(left) - rank(right));
   const settled = groups.filter(isSettled).sort((left, right) => settledAt(right) - settledAt(left));
   // On a busy day, those that ended would bury the ones that move.

@@ -453,7 +453,10 @@ impl Play {
     /// Starts what the user has just let go on, or what the last agent left.
     pub(super) fn start_tasks(&mut self, work: i64, now: i64) -> Result<()> {
         let Some(card) = self.board()?.into_iter().find(|card| card.id == work) else { return Ok(()) };
-        for task in card.about.tasks.iter().filter(|task| task.state == TaskState::Stopped && !task.is_called) {
+        for task in card.about.tasks.iter().filter(|task| {
+            let is_ready = !task.is_called && task.waits.is_empty();
+            task.state == TaskState::Stopped && is_ready
+        }) {
             self.start_task(work, card.about.kind, task.id, now)?;
         }
         Ok(())

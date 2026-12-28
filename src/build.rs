@@ -18,6 +18,7 @@ use crate::questions::{self, Author, BuildPlan, NewQuestion, Refused};
 use crate::quotes::{self, Quote};
 use crate::reach;
 use crate::topics::{self, TopicRef};
+use crate::waits;
 use crate::workspace::{self, SITE, Site};
 
 const LONG_TASK_MS: i64 = 3 * 60 * 60 * 1000;
@@ -1093,6 +1094,7 @@ impl Ledger {
             "UPDATE tasks SET state = ?2, updated_at = ?3, place = NULL, kept_by = NULL, question = NULL WHERE id = ?1",
             params![task, TaskState::Running, now],
         )?;
+        waits::clear(&transaction, task)?;
         transaction.commit()?;
         Ok(())
     }
@@ -1196,7 +1198,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::ledger::tests::{ledger, pull, status};
     use crate::ledger::{CheckState, PullState, PullStatus};
-    use crate::projects::NewTask;
+    use crate::projects::{NewTask, TaskChange};
     use crate::questions::{Answer, BUILD_TO_QA, PromptAnswer, about_build};
 
     /// A project with the ticket DEMO-1, its build in "/w/app", and the sessions of both.
@@ -2316,6 +2318,7 @@ pub(crate) mod tests {
             .connection
             .execute_batch(
                 &[
+                    crate::waits::UNDO,
                     crate::failures::UNDO,
                     crate::topics::UNDO,
                     crate::away::UNDO,
@@ -2517,7 +2520,8 @@ pub(crate) mod tests {
         ledger.set_task(work, change, TaskState::Done, None, 11).unwrap();
         ledger.finish(session, 12).unwrap();
         assert!(ledger.wake_build_at(session, 20).is_err(), "nothing is left to wait for");
-        ledger.set_task(work, change, TaskState::Stopped, None, 13).unwrap();
+        let waits_for = &[waits::WaitsFor::Other("the release".into())];
+        ledger.change_task(work, change, &TaskChange { waits_for, ..TaskChange::default() }, 13).unwrap();
         assert!(news_at(&mut ledger, session, 20).is_empty(), "the end took the time back");
 
         ledger.wake_build_at(session, 30).unwrap();
@@ -2581,7 +2585,8 @@ pub(crate) mod tests {
     /// A project with a stale task of its own, and its build with one task and one pull request that may go to QA.
     fn nearly_ended() -> (tempfile::TempDir, Ledger, i64, i64, i64) {
         let (directory, mut ledger, project, build) = building();
-        let own = NewTask { title: "Hand over".into(), ..NewTask::default() };
+        let waits_for = vec![waits::WaitsFor::Other("the release".into())];
+        let own = NewTask { title: "Hand over".into(), waits_for, ..NewTask::default() };
         let own = ledger.add_task(1, &own, 2).unwrap();
         let task = task(&mut ledger, build, &[], &[]);
         let new = NewPull { reach: Step::Qa, last: Step::Qa, ..NewPull::new(pull(1), None) };
@@ -2639,7 +2644,8 @@ pub(crate) mod tests {
         let new = NewPull { reach: Step::Pull, last: Step::Qa, ..NewPull::new(pull(2), None) };
         ledger.add_build_pull(build, &new, "2999-01-01T00:00:00Z", &[], &[]).unwrap();
         ledger.save_status(&pull(2), &status("b", &[]), &[], 5).unwrap();
-        ledger.set_task(1, own, TaskState::Stopped, Some("Waits for the merge"), 6).unwrap();
+        let waits_for = &[waits::WaitsFor::Pull(pull(2).to_string())];
+        ledger.change_task(1, own, &TaskChange { waits_for, ..TaskChange::default() }, 6).unwrap();
         assert_eq!(told_of_end(&mut ledger, project, 10), 0);
         ledger.connection.execute("UPDATE pulls SET ready_head = 'b' WHERE number = 2", []).unwrap();
         assert_eq!(told_of_end(&mut ledger, project, 10), 1);
@@ -2667,7 +2673,9 @@ pub(crate) mod tests {
         let (_directory, mut ledger, project, _, own) = nearly_ended();
         ledger.set_done(&pull(1), Step::Qa).unwrap();
         ledger.set_task(1, own, TaskState::Done, None, 5).unwrap();
-        ledger.add_task(1, &NewTask { title: "Ask the team".into(), ..NewTask::default() }, 9).unwrap();
+        ledger
+            .add_task(1, &NewTask { title: "Ask the team".into(), state: TaskState::Running, ..NewTask::default() }, 9)
+            .unwrap();
         assert_eq!(told_of_end(&mut ledger, project, 10), 0, "it came after the end");
     }
 

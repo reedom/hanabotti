@@ -1285,3 +1285,36 @@ fn agent_renames_its_own_project_and_the_build_follows() {
     assert!(names.contains(&"CSV の書き出し") && names.contains(&"実装: CSV の書き出し"), "{names:?}");
     assert!(names.contains(&&*"字".repeat(40)) && !names.contains(&"Other"), "{names:?}");
 }
+
+#[test]
+fn stopped_task_of_a_project_is_saved_only_with_what_it_waits_for() {
+    let (_directory, database) = database();
+    let session = {
+        let mut ledger = Ledger::open(&database).unwrap();
+        let author = hanabotti::questions::Author::User;
+        let keys = ["DEMO-1".into(), "DEMO-2".into()];
+        let work = ledger.add_project("Exports", "Everyone", &keys, author, 1).unwrap();
+        ledger.add_session(work, Path::new("/tmp"), 1).unwrap()
+    };
+    let does = |arguments: &[&str], input: &str| run_with_input(&database, Some(session), arguments, input);
+    let refused = |output: Output| {
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let task = || json(&run(&database, None, &["status"]))["works"][0]["about"]["tasks"][0].clone();
+    assert!(refused(does(&["task", "add"], r#"{"title":"Ask","state":"stopped"}"#)).contains("waits_for"));
+    json(&does(&["task", "add"], r#"{"title":"Ask","state":"running","tickets":["DEMO-1"]}"#));
+    let before = task();
+    for input in [
+        r#"{"state":"stopped","note":"New","tickets":["DEMO-2"]}"#,
+        r#"{"state":"stopped","note":"New","tickets":["DEMO-2"],"waits_for":[{"date":"2020-01-01"}]}"#,
+        r#"{"state":"stopped","note":"New","tickets":["DEMO-2"],"waits_for":[{"weather":"sunny"}]}"#,
+        r#"{"state":"stopped","note":"New","tickets":["DEMO-9"],"waits_for":[{"other":"legal"}]}"#,
+    ] {
+        refused(does(&["task", "set", "1"], input));
+        assert_eq!(task(), before, "{input}");
+    }
+    let input = r#"{"state":"stopped","tickets":["DEMO-2"],"waits_for":[{"date":"2999-01-07"},{"other":"legal"}]}"#;
+    json(&does(&["task", "set", "1"], input));
+    assert_eq!((&task()["tickets"][0], &task()["waits"][1]["awaited"]["text"]), (&"DEMO-2".into(), &"legal".into()));
+}

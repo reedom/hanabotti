@@ -13,6 +13,7 @@ use crate::linear::{self, Ticket};
 use crate::questions::{Author, QuestionKind, from_word, word};
 use crate::reach::ReachBy;
 use crate::resume::{Hindrance, Stage};
+use crate::waits::{self, TaskWait, WaitsFor};
 use crate::workspace;
 
 /// Stores the type as the word that it has in JSON.
@@ -115,6 +116,10 @@ pub struct Task {
     /// The open question that it waits for. Only a waiting task has one.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub question: Option<i64>,
+    /// What it waits for besides. Only a stopped task has some.
+    pub waits: Vec<TaskWait>,
+    /// The question that it waited for has ended, and its agent has not gone on with it yet.
+    pub is_released: bool,
     /// The folders and files that it changes, as seen from the folder of the agent.
     pub paths: Vec<String>,
     /// How many come before it in the line for a place. None when it does not wait for one.
@@ -137,8 +142,23 @@ pub struct NewTask {
     pub tickets: Vec<String>,
     /// Goes with the state `Waiting`.
     pub question: Option<i64>,
+    /// Goes with the state `Stopped`. A project has to say it.
+    pub waits_for: Vec<WaitsFor>,
     /// A build has to say it, even when there are none.
     pub paths: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TaskChange<'a> {
+    pub state: TaskState,
+    /// Goes with the state `Waiting`.
+    pub question: Option<i64>,
+    /// Without one the last one stays.
+    pub note: Option<&'a str>,
+    /// Goes with the state `Stopped`, as for a new task.
+    pub waits_for: &'a [WaitsFor],
+    /// Take the place of those that the task had.
+    pub tickets: Option<&'a [String]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -356,21 +376,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
     let (kind, goal, goal_by, phase, project, reach, is_unasked) = connection.query_row(sql, [work], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
     })?;
-    Ok(About {
-        kind,
-        project,
-        reach,
-        is_unasked,
-        has_worktree: workspace::has_worktree(connection, work)?,
-        is_unfinished: build::is_unfinished(connection, work)?,
-        goal,
-        goal_by,
-        phase,
-        tickets: rows(connection, "SELECT key FROM work_tickets WHERE work = ?1 ORDER BY rowid", work, |row| {
-            row.get(0)
-        })?,
-        ticket_copies: linear::tickets_of(connection, work)?,
-        tasks: rows(
+    let mut tasks = rows(
             connection,
             "SELECT id, title, note, state, updated_at, paths,
                  (SELECT json_group_array(needs) FROM task_needs WHERE task = tasks.id),
@@ -379,7 +385,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
                  (SELECT json_group_array(key) FROM (SELECT key FROM task_tickets WHERE task = tasks.id ORDER BY rowid)),
                  (SELECT json_group_array(repo || '#' || number) FROM
                      (SELECT repo, number FROM task_pulls WHERE task = tasks.id ORDER BY repo, number)),
-                 kept_by IS NOT NULL, reach
+                 kept_by IS NOT NULL, reach, is_released
              FROM tasks WHERE work = ?1 ORDER BY id",
             work,
             |row| {
@@ -397,9 +403,29 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
                     pulls: read_list(row, 10)?,
                     is_called: row.get(11)?,
                     reach: row.get(12)?,
+                    is_released: row.get(13)?,
+                    waits: vec![],
                 })
             },
-        )?,
+        )?;
+    for task in &mut tasks {
+        task.waits = waits::of(connection, task.id)?;
+    }
+    Ok(About {
+        kind,
+        project,
+        reach,
+        is_unasked,
+        has_worktree: workspace::has_worktree(connection, work)?,
+        is_unfinished: build::is_unfinished(connection, work)?,
+        goal,
+        goal_by,
+        phase,
+        tickets: rows(connection, "SELECT key FROM work_tickets WHERE work = ?1 ORDER BY rowid", work, |row| {
+            row.get(0)
+        })?,
+        ticket_copies: linear::tickets_of(connection, work)?,
+        tasks,
         notes: rows(
             connection,
             "SELECT id, kind, text, reason, created_at FROM notes WHERE work = ?1 ORDER BY id",
@@ -486,7 +512,7 @@ fn require_question(connection: &Connection, work: i64, state: TaskState, questi
     let question = match (state, question) {
         (TaskState::Waiting, Some(question)) => question,
         (TaskState::Waiting, None) => bail!(
-            "\"waiting\" means that the user has to answer, and needs \"question\": NUMBER. To wait for another task or person, use \"stopped\", and \"after\" when you add the task"
+            "\"waiting\" means that the user has to answer, and needs \"question\": NUMBER. To wait for another task or person, use \"stopped\", with \"waits_for\" in a project, or \"after\" when you add the task in a build"
         ),
         (_, Some(_)) => bail!("\"question\" goes with the state \"waiting\""),
         (_, None) => return Ok(()),
@@ -498,22 +524,14 @@ fn require_question(connection: &Connection, work: i64, state: TaskState, questi
         connection.query_row(sql, params![question, work, word(&QuestionKind::Lesson)?], |row| row.get(0))?;
     if !is_open {
         bail!(
-            "{question} is no question of this project that waits for an answer. To wait for another task or person, use \"stopped\", and \"after\" when you add the task"
+            "{question} is no question of this project that waits for an answer. To wait for another task or person, use \"stopped\", with \"waits_for\" in a project, or \"after\" when you add the task in a build"
         );
     }
     Ok(())
 }
 
-/// Without a note the last one stays.
-fn change_task(
-    connection: &Connection,
-    work: i64,
-    task: i64,
-    state: TaskState,
-    question: Option<i64>,
-    note: Option<&str>,
-    now: i64,
-) -> Result<()> {
+fn change_task(connection: &Connection, work: i64, task: i64, change: &TaskChange<'_>, now: i64) -> Result<()> {
+    let TaskChange { state, question, note, waits_for, .. } = *change;
     require_question(connection, work, state, question)?;
     let was_running = kind_of(connection, work)? == WorkKind::Build
         && connection
@@ -534,6 +552,7 @@ fn change_task(
         params![work, task, state, note, now, question, TaskState::Stopped],
     )?;
     expect_one(count, "this work has no such task")?;
+    waits::set(connection, work, task, state, waits_for, now)?;
     if state != TaskState::Done {
         build::go_on(connection, work)?;
     }
@@ -561,7 +580,11 @@ pub(crate) fn have_wait(connection: &Connection, work: i64, question: i64, tasks
             Some((_, Some(earlier))) if earlier != question => {
                 bail!("task {task} waits for question {earlier} already. Name another task, or none")
             }
-            Some(_) => change_task(connection, work, *task, TaskState::Waiting, Some(question), None, now)?,
+            Some(_) => {
+                let question = Some(question);
+                let change = TaskChange { state: TaskState::Waiting, question, ..TaskChange::default() };
+                change_task(connection, work, *task, &change, now)?;
+            }
         }
     }
     Ok(())
@@ -697,6 +720,7 @@ impl Ledger {
         )?;
         let task = transaction.last_insert_rowid();
         history::set_tickets(&transaction, task, &new.tickets)?;
+        waits::set(&transaction, work, task, new.state, &new.waits_for, now)?;
         for needed in &new.after {
             // Only older tasks can be named, so there is no circle.
             let added = transaction.execute(
@@ -711,40 +735,29 @@ impl Ledger {
     }
 
     pub fn set_task(&mut self, work: i64, task: i64, state: TaskState, note: Option<&str>, now: i64) -> Result<()> {
-        self.change_task(work, task, state, None, note, now)
-    }
-
-    /// Takes the place of the tickets that the task had.
-    pub fn set_task_tickets(&mut self, work: i64, task: i64, tickets: &[String]) -> Result<()> {
-        for ticket in tickets {
-            self.require_ticket(work, ticket)?;
-        }
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sql = "SELECT count(*) > 0 FROM tasks WHERE id = ?2 AND work = ?1";
-        if !transaction.query_row(sql, [work, task], |row| row.get::<_, bool>(0))? {
-            bail!("this work has no such task");
-        }
-        history::set_tickets(&transaction, task, tickets)?;
-        transaction.commit()?;
-        Ok(())
+        self.change_task(work, task, &TaskChange { state, note, ..TaskChange::default() }, now)
     }
 
     /// Until the question ends.
     pub fn wait_for_answer(&mut self, work: i64, task: i64, question: i64, note: Option<&str>, now: i64) -> Result<()> {
-        self.change_task(work, task, TaskState::Waiting, Some(question), note, now)
+        let state = TaskState::Waiting;
+        self.change_task(
+            work,
+            task,
+            &TaskChange { state, question: Some(question), note, ..TaskChange::default() },
+            now,
+        )
     }
 
-    fn change_task(
-        &mut self,
-        work: i64,
-        task: i64,
-        state: TaskState,
-        question: Option<i64>,
-        note: Option<&str>,
-        now: i64,
-    ) -> Result<()> {
+    pub fn change_task(&mut self, work: i64, task: i64, change: &TaskChange<'_>, now: i64) -> Result<()> {
+        for ticket in change.tickets.unwrap_or_default() {
+            self.require_ticket(work, ticket)?;
+        }
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        change_task(&transaction, work, task, state, question, note, now)?;
+        change_task(&transaction, work, task, change, now)?;
+        if let Some(tickets) = change.tickets {
+            history::set_tickets(&transaction, task, tickets)?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -871,7 +884,10 @@ mod tests {
         ledger.set_task(work, task, TaskState::Done, None, 3).unwrap();
         let tasks = ledger.board().unwrap().remove(0).about.tasks;
         assert_eq!((tasks[0].state, tasks[0].note.as_str(), tasks[0].updated_at), (TaskState::Done, "Two ways", 3));
-        ledger.set_task(work, task, TaskState::Stopped, Some("Waits for legal"), 4).unwrap();
+        let waits_for = &[WaitsFor::Other("legal".into())];
+        let change =
+            TaskChange { state: TaskState::Stopped, note: Some("Waits for legal"), waits_for, ..TaskChange::default() };
+        ledger.change_task(work, task, &change, 4).unwrap();
         assert_eq!(ledger.board().unwrap()[0].about.tasks[0].note, "Waits for legal");
         let other = ledger.add_work("Other", 1).unwrap();
         assert!(ledger.set_task(other, task, TaskState::Done, None, 5).is_err());
@@ -883,7 +899,12 @@ mod tests {
         let keys = ["DEMO-1".to_string(), "DEMO-2".to_string()];
         let work = ledger.add_project("Exports", "Goal", &keys, Author::User, 1).unwrap();
         let other = ledger.add_project("Other", "Goal", &keys, Author::User, 1).unwrap();
-        let new = NewTask { title: "Compare".into(), tickets: vec!["DEMO-2".into()], ..NewTask::default() };
+        let new = NewTask {
+            title: "Compare".into(),
+            tickets: vec!["DEMO-2".into()],
+            state: TaskState::Running,
+            ..NewTask::default()
+        };
         ledger.add_task(work, &new, 2).unwrap();
         ledger.unlink_ticket(work, "DEMO-2").unwrap();
         assert!(!ledger.may_change_ticket(work, "DEMO-2").unwrap());
@@ -907,13 +928,19 @@ mod tests {
     #[test]
     fn task_belongs_to_a_ticket_of_its_work() {
         let (_directory, mut ledger, work) = project();
-        let new =
-            |ticket: &str| NewTask { title: "Compare".into(), tickets: vec![ticket.into()], ..NewTask::default() };
+        let new = |ticket: &str| NewTask {
+            title: "Compare".into(),
+            tickets: vec![ticket.into()],
+            state: TaskState::Running,
+            ..NewTask::default()
+        };
         assert!(ledger.add_task(work, &new("DEMO-9"), 2).is_err());
         let task = ledger.add_task(work, &new("DEMO-1"), 2).unwrap();
-        assert!(ledger.set_task_tickets(work, task, &["DEMO-9".into()]).is_err());
+        let tickets = ["DEMO-9".to_string()];
+        let change = TaskChange { state: TaskState::Running, tickets: Some(&tickets), ..TaskChange::default() };
+        assert!(ledger.change_task(work, task, &change, 2).is_err());
         ledger.link_ticket(work, "DEMO-9").unwrap();
-        ledger.set_task_tickets(work, task, &["DEMO-9".into()]).unwrap();
+        ledger.change_task(work, task, &change, 2).unwrap();
         ledger.set_task(work, task, TaskState::Done, None, 3).unwrap();
         assert_eq!(ledger.board().unwrap()[0].about.tasks[0].tickets, ["DEMO-9"]);
     }
@@ -1033,7 +1060,8 @@ mod tests {
         let done = ledger.add_task(build, &stopped, 3).unwrap();
         ledger.set_task(build, done, TaskState::Done, None, 3).unwrap();
         let taken = ledger.add_task(build, &waiting(Some(of_build)), 3).unwrap();
-        let foreign = ledger.add_task(project, &stopped, 3).unwrap();
+        let foreign = NewTask { state: TaskState::Running, ..waiting(None) };
+        let foreign = ledger.add_task(project, &foreign, 3).unwrap();
         let before = (ledger.questions().unwrap().len(), states(&ledger, build));
         for (tasks, reason) in [
             (vec![free, done], format!("task {done} is done")),
