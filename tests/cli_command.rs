@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use hanabotti::delivery::Step;
+use hanabotti::last_step::LastStep;
 use hanabotti::ledger::{DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus};
 use hanabotti::moving::Look;
 use hanabotti::questions::{Answer, BuildPlan, NewQuestion, PromptAnswer, QuestionKind, ToolCall};
@@ -492,7 +493,8 @@ fn agent_asks_the_user_for_a_pull_of_another_work() {
     }
 
     let status = PullStatus { title: "Fix".into(), head: "a".into(), ..PullStatus::default() };
-    let look = Look { pull: "acme/app#2".parse().unwrap(), status, reach: Step::Qa, last: Step::Qa };
+    let look =
+        Look { pull: "acme/app#2".parse().unwrap(), status, reach: Step::Qa, last: LastStep::of_repository(Step::Qa) };
     ledger.answer_after_look(1, &[1], &pick("移す"), &[], Some(&look), 3).unwrap().unwrap();
     let news = json(&run(&database, Some(session), &["inbox"]))["deliveries"][0].take();
     assert_eq!((&news["kind"], &news["choices"][0]), (&"answered".into(), &"移す".into()));

@@ -16,6 +16,7 @@ use crate::delivery::{self, Block, Left, NewPull, Step, StepResult};
 use crate::documents;
 use crate::failures;
 use crate::history;
+use crate::last_step::{self, LastReason};
 use crate::limits;
 use crate::linear;
 use crate::outbox;
@@ -139,9 +140,19 @@ pub struct PullStatus {
     /// The changed files. None when they are not all known.
     #[serde(default)]
     pub paths: Option<Vec<String>>,
+    /// Why `paths` is None, unless GitHub said nothing about them.
+    #[serde(default)]
+    pub unlisted: Option<Unlisted>,
     /// When it last changed, comments included, as GitHub writes it.
     #[serde(default)]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unlisted {
+    Renamed,
+    TooMany,
 }
 
 impl PullStatus {
@@ -276,6 +287,8 @@ pub struct PullCard {
     pub reach_by: ReachBy,
     /// The last step that exists for it.
     pub last: Step,
+    /// Why there is no step after it. None when there is every step, or until the next look at GitHub.
+    pub last_reason: Option<LastReason>,
     pub done: Step,
     pub results: Vec<StepResult>,
     /// Why it does not merge, as of the last look at GitHub.
@@ -416,7 +429,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 53;
+const SCHEMA_VERSION: i64 = 54;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -592,6 +605,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     if found < 53 {
         waits::migrate(&transaction)?;
     }
+    if found < 54 {
+        transaction.execute_batch(last_step::CHANGES)?;
+    }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())
@@ -724,8 +740,8 @@ pub(crate) fn insert_pull(connection: &Connection, work: i64, new: &NewPull) -> 
     }
     connection
         .execute(
-            "INSERT INTO pulls (repo, number, work, ticket, reach, last, reach_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![pull.repo, pull.number, work, ticket, word(reach)?, word(last)?, by],
+            "INSERT INTO pulls (repo, number, work, ticket, reach, last, reach_by, last_reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![pull.repo, pull.number, work, ticket, word(reach)?, word(&last.last)?, by, last.reason_text()?],
         )
         .with_context(|| {
             format!(
@@ -1225,7 +1241,7 @@ impl Ledger {
                          AND change.number = pulls.number AND change.state IN ('merged', 'closed')),
                     rowid,
                     (SELECT at FROM explanations AS told WHERE told.repo = pulls.repo AND told.number = pulls.number),
-                    reach_by
+                    reach_by, last_reason
              FROM pulls WHERE work = ?1 ORDER BY rowid",
         )?;
         let mut rows = statement.query([work])?;
@@ -1254,6 +1270,7 @@ impl Ledger {
                 needs_user: row.get(6)?,
                 reach: reach.min(last),
                 last,
+                last_reason: row.get::<_, Option<String>>(18)?.map(|text| serde_json::from_str(&text)).transpose()?,
                 done: from_word(row.get(10)?)?,
                 merge_block: row.get::<_, Option<String>>(11)?.map(from_word).transpose()?,
                 wake_at: row.get(12)?,
@@ -1313,6 +1330,7 @@ pub(crate) mod tests {
             merge_method: Some("squash".into()),
             merge_commit: None,
             paths: Some(vec!["src/label.ts".into()]),
+            unlisted: None,
             updated_at: String::new(),
         }
     }
@@ -1532,6 +1550,7 @@ pub(crate) mod tests {
         let old = connect(&path).unwrap();
         old.execute_batch(
             &[
+                last_step::UNDO,
                 waits::UNDO,
                 failures::UNDO,
                 topics::UNDO,
@@ -1598,6 +1617,7 @@ pub(crate) mod tests {
         let old = connect(&path).unwrap();
         old.execute_batch(
             &[
+                last_step::UNDO,
                 waits::UNDO,
                 failures::UNDO,
                 topics::UNDO,

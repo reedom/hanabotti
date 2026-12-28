@@ -117,7 +117,7 @@ pub(crate) async fn poll<S: PullSource + Merging + Comments>(
         let exhausted: Vec<String> = stuck.iter().map(|check| failure_id(&pull, &after.head, check)).collect();
         let mut deliveries = changes(&pull, before, &after);
         deliveries.retain(|delivery| !exhausted.contains(&delivery.source_id));
-        ledger.set_last(&pull, policy(&pull.repo).last_for(Some(&after)))?;
+        ledger.set_last(&pull, &policy(&pull.repo).last_for(&after))?;
         // A stop makes the last look too old for a merge, so passing has to last again.
         let before = before.filter(|_| ledger.note_round(&pull, round).unwrap_or(false));
         let is_free = ledger.move_on(&pull, before, &after, &deliveries, now)?;
@@ -1034,7 +1034,7 @@ mod tests {
     async fn unready_pull_that_the_settings_stop_goes_back_to_the_agent() {
         let server = server(true, true);
         let (_directory, ledger, session) = ready(&server, Step::Pull).await;
-        ledger.lock().unwrap().set_last(&pull(1), Step::Pull).unwrap();
+        ledger.lock().unwrap().set_last(&pull(1), &crate::last_step::LastStep::of_repository(Step::Pull)).unwrap();
         ledger.lock().unwrap().take_ready(session, &pull(1)).unwrap();
         received(&ledger, session);
         ledger.lock().unwrap().wake_due(4_000_000).unwrap();

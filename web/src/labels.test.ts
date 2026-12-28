@@ -20,7 +20,7 @@ function pull(changes: Partial<PullCard>, ...states: CheckState[]): PullCard {
     needs_user: false,
     checked_at: 1,
     reach: "pull",
-    last: "qa",
+    last: "qa", last_reason: null,
     done: "pull",
     results: [],
     merge_block: null,

@@ -19,6 +19,7 @@ use crate::documents::{DocumentRef, GUIDE};
 use crate::follow::Post;
 use crate::github::{Gh, Merging, PullSource};
 use crate::github_reply;
+use crate::last_step::LastStep;
 use crate::ledger::{Delivery, DeliveryKind, Ledger, PullKey, PullStatus};
 use crate::linear::{self, AddedDocument, DocumentPlace, LinearError, WantedFields, Words};
 use crate::logins::{self, Logins};
@@ -1462,6 +1463,15 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
     Ok(json!({ "ok": true }))
 }
 
+/// Tells the agent where the settings end the pull request, because the user cannot let it go further on the page.
+fn with_last(mut answer: Value, end: &LastStep) -> Value {
+    if let Some(reason) = &end.reason {
+        answer["last"] = json!(end.last);
+        answer["last_reason"] = json!(reason);
+    }
+    answer
+}
+
 /// Reads the pull requests from GitHub. A wrong number must not let hanabotti work on something else.
 async fn look_up(config: &Config, pulls: &[PullKey]) -> Result<Vec<(PullKey, PullStatus)>> {
     let github = Gh { path: config.gh_path.clone(), can_write: false };
@@ -1488,10 +1498,19 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let keys: Vec<PullKey> = pulls.iter().map(|new| new.pull.clone()).collect();
             for (new, (pull, status)) in pulls.iter_mut().zip(look_up(&config, &keys).await?) {
                 let policy = config.policy(&pull.repo);
-                (new.last, new.pull) = (policy.last_for(Some(&status)), pull);
-                new.reach = reach.unwrap_or(policy.reach).min(new.last);
+                (new.last, new.pull) = (policy.last_for(&status), pull);
+                new.reach = reach.unwrap_or(policy.reach).min(new.last.last);
             }
-            json!({ "work": ledger.register(&name, &pulls, now_ms())? })
+            let mut answer = json!({ "work": ledger.register(&name, &pulls, now_ms())? });
+            let limited: Vec<Value> = pulls
+                .iter()
+                .filter(|new| new.last.reason.is_some())
+                .map(|new| with_last(json!({ "pull": new.pull.to_string() }), &new.last))
+                .collect();
+            if !limited.is_empty() {
+                answer["pulls"] = json!(limited);
+            }
+            answer
         }
         Command::AddProject { name, goal, tickets } => {
             let author = staffing(&ledger)?;
@@ -1515,19 +1534,20 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let session = session()?;
             let config = Config::load()?;
             let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
-            let last = config.policy(&pull.repo).last_for(Some(&status));
+            let last = config.policy(&pull.repo).last_for(&status);
+            let answer = with_last(json!({ "ok": true }), &last);
             ledger.add_pull_like(session, &pull, last, &status.created_at, &like, &tasks)?;
-            json!({ "ok": true })
+            answer
         }
         Command::AddBuildPull { pull, options: PullOptions { ticket, tasks, after } } => {
             let session = session()?;
             let config = Config::load()?;
             let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
             let policy = config.policy(&pull.repo);
-            let last = policy.last_for(Some(&status));
+            let last = policy.last_for(&status);
             let new = NewPull { reach: policy.reach, last, ..NewPull::new(pull, ticket) };
             ledger.add_build_pull(session, &new, &status.created_at, &after, &tasks)?;
-            json!({ "ok": true })
+            with_last(json!({ "ok": true }), &new.last)
         }
         Command::MovePull { pull } => {
             let session = session()?;
@@ -1895,6 +1915,17 @@ pub async fn run(arguments: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::last_step::LastReason;
+
+    #[test]
+    fn answer_names_the_last_step_only_where_there_is_one() {
+        let answer = |end| with_last(json!({ "ok": true }), &end).to_string();
+        assert_eq!(answer(LastStep::of_repository(Step::Qa)), r#"{"ok":true}"#);
+        assert_eq!(
+            answer(LastStep::at_the_pull(LastReason::outside(&[&"deploy/prd.yaml".to_string()]))),
+            r#"{"last":"pull","last_reason":{"count":1,"kind":"outside","paths":["deploy/prd.yaml"]},"ok":true}"#
+        );
+    }
 
     fn parsed(text: &str) -> Result<Command> {
         parse(&text.split(' ').map(str::to_string).collect::<Vec<_>>())

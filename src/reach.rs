@@ -262,6 +262,7 @@ mod tests {
     use super::*;
     use crate::build::tests::building;
     use crate::delivery::NewPull;
+    use crate::last_step::LastStep;
     use crate::ledger::tests::{pull, status};
     use crate::ledger::{PullState, PullStatus};
     use crate::projects::NewTask;
@@ -326,7 +327,9 @@ mod tests {
             ledger.set_task(BUILD, short, state, None, 2).unwrap();
             let refused = add(&mut ledger, session, 2, &[]).unwrap_err().to_string();
             assert!(refused.contains(&format!("{short} (Compare)")) && refused.contains("--task"), "{refused}");
-            let refused = ledger.add_pull_like(session, &pull(2), Step::Qa, DATES, &pull(1), &[]).unwrap_err();
+            let refused = ledger
+                .add_pull_like(session, &pull(2), LastStep::of_repository(Step::Qa), DATES, &pull(1), &[])
+                .unwrap_err();
             assert!(refused.to_string().contains("--task"), "{refused}");
         }
         add(&mut ledger, session, 2, &[same]).unwrap();
@@ -376,12 +379,12 @@ mod tests {
         add(&mut ledger, session, 2, &[]).unwrap();
         ledger.set_reaches(&[pick(1, Some(Step::Dev), ReachBy::User)], NOW).unwrap().unwrap();
         ledger.set_build_reach(BUILD, Step::Pull).unwrap();
-        ledger.add_pull_like(session, &pull(3), Step::Qa, DATES, &pull(1), &[]).unwrap();
+        ledger.add_pull_like(session, &pull(3), LastStep::of_repository(Step::Qa), DATES, &pull(1), &[]).unwrap();
         assert_eq!(reach(&ledger, 3), (Step::Dev, ReachBy::Task));
-        ledger.add_pull_like(session, &pull(4), Step::Qa, DATES, &pull(2), &[]).unwrap();
+        ledger.add_pull_like(session, &pull(4), LastStep::of_repository(Step::Qa), DATES, &pull(2), &[]).unwrap();
         assert_eq!(reach(&ledger, 4), (Step::Pull, ReachBy::Work), "new ones follow the rest");
         let short = task(&mut ledger, Some(Step::Pull));
-        ledger.add_pull_like(session, &pull(5), Step::Qa, DATES, &pull(1), &[short]).unwrap();
+        ledger.add_pull_like(session, &pull(5), LastStep::of_repository(Step::Qa), DATES, &pull(1), &[short]).unwrap();
         ledger.set_pull_tasks(session, &pull(3), &[short], NOW).unwrap();
         for number in [3, 5] {
             assert_eq!(reach(&ledger, number), (Step::Pull, ReachBy::Task), "{number}");
@@ -422,7 +425,7 @@ mod tests {
             add(&mut ledger, session, number, &[]).unwrap();
             ledger.set_reaches(&[pick(number, Some(Step::Dev), ReachBy::User)], NOW).unwrap().unwrap();
         }
-        ledger.set_last(&pull(1), Step::Merge).unwrap();
+        ledger.set_last(&pull(1), &LastStep::of_repository(Step::Merge)).unwrap();
         ledger.set_done(&pull(2), Step::Merge).unwrap();
         ledger.set_reaches(&[pick(1, None, ReachBy::Work)], NOW).unwrap().unwrap();
         ledger.set_build_reach(BUILD, Step::Pull).unwrap();
@@ -456,14 +459,17 @@ mod tests {
         ledger.save_status(&pull(7), &merged, &[], NOW).unwrap();
         ledger.set_build_reach(BUILD, Step::Dev).unwrap();
         ledger.set_reaches(&[pick(2, Some(Step::Dev), ReachBy::Work)], NOW).unwrap().unwrap();
-        ledger.set_last(&pull(3), Step::Merge).unwrap();
+        ledger.set_last(&pull(3), &LastStep::of_repository(Step::Merge)).unwrap();
         ledger.set_reaches(&[pick(4, Some(Step::Qa), ReachBy::Work)], NOW).unwrap().unwrap();
         ledger.set_done(&pull(4), Step::Qa).unwrap();
         ledger.set_reaches(&[pick(5, Some(Step::Pull), ReachBy::Work)], NOW).unwrap().unwrap();
         let single = ledger.add_work("Label", 1).unwrap();
         ledger.add_pull(single, &pull(6), None).unwrap();
         let path = directory.path().join("data/test.db");
-        ledger.connection.execute_batch(&format!("{}{UNDO} PRAGMA user_version = 51;", crate::waits::UNDO)).unwrap();
+        ledger
+            .connection
+            .execute_batch(&format!("{}{}{UNDO} PRAGMA user_version = 51;", crate::last_step::UNDO, crate::waits::UNDO))
+            .unwrap();
         drop(ledger);
         let ledger = Ledger::open(&path).unwrap();
         let by = [1, 2, 3, 4, 5, 6, 7].map(|number| reach(&ledger, number).1);

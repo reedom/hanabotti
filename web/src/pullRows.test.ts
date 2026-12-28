@@ -1,14 +1,14 @@
 import { expect, test } from "vitest";
 import type { PullCard } from "./generated/PullCard";
 import type { StepResult } from "./generated/StepResult";
-import { canReturn, chosenRangeOf, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, marksOf, nearest, notesOf, ownRangeOf, troublesOf } from "./pullRows";
+import { canReturn, chosenRangeOf, endedAt, type GroupKind, groupsOf, heldByLimit, isDoubtful, isFound, limitOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf } from "./pullRows";
 
 const NOW = new Date(2026, 11, 26, 12, 0).getTime();
 const HOUR = 3_600_000;
 
 const pull = (number: number, changes: Partial<PullCard> = {}): PullCard => ({
   repo: "acme/app", number, ticket: null, title: `feat: list ${number}`, state: "open", checks: [], is_conflicting: false, review: null,
-  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work",
+  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", last_reason: null, done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work",
   after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: number, head: null, ...changes,
 });
 const result = (changes: Partial<StepResult> = {}): StepResult => ({ step: "dev", is_ok: true, is_checked: true, text: "", unchecked: null, at: NOW, ...changes });
@@ -84,4 +84,38 @@ test("a pull request that did not follow the rest is not shown as the same", () 
   expect(chosenRangeOf(pull(1, { state: "merged", done: "merge", reach: "merge" }), "pull")).toBe("same");
   expect(chosenRangeOf(pull(1, { reach: "dev", reach_by: "user" }), "dev")).toBe("dev");
   expect(chosenRangeOf(pull(1, { reach: "dev" }), null)).toBe("dev");
+});
+
+test("a limit says what caused it and what helps", () => {
+  const why = (changes: Partial<PullCard>) => limitOf(pull(1, { reach: "pull", last: "pull", ...changes }));
+  const outside = why({ last_reason: { kind: "outside", paths: ["deploy/prd.yaml", "a", "b"], count: 5 } });
+  expect(outside).toMatchObject({ why: "自動でマージしてよいフォルダの外を変えているので、PR 作成までで止まる", paths: ["deploy/prd.yaml", "a", "b"], more: 2 });
+  expect(outside?.next).toBe('進めるには、GitHub で自分でマージするか、設定ファイルの [repositories."acme/app"] にある safe_paths にフォルダを足して、サービスを起動し直す');
+  const settings = why({ last: "merge", last_reason: { kind: "settings" } });
+  expect(settings?.why).toBe("このリポジトリは、設定でマージまでと決めてある");
+  // It merges by itself.
+  expect(settings?.next).not.toContain("GitHub");
+  expect(why({ last_reason: { kind: "settings" } })?.next).toContain("GitHub で自分でマージする");
+  const unread = why({ last_reason: { kind: "unread" } });
+  expect(`${unread?.why}${unread?.next}`).not.toContain("設定");
+  expect(why({})?.next).toBeNull();
+});
+
+test("nothing is said without a limit, or once it is too late", () => {
+  expect(limitOf(pull(1))).toBeNull();
+  const limited = { last: "merge", last_reason: { kind: "settings" } } as const;
+  expect(limitOf(pull(1, { ...limited, state: "merged", done: "merge" }))).toBeNull();
+  expect(limitOf(pull(1, { ...limited, checked_at: null }))).toBeNull();
+});
+
+test("a change of many counts those that a limit keeps where they are", () => {
+  const limited = { last_reason: { kind: "settings" } } as const;
+  const pulls = [
+    pull(1, { reach: "pull" }), pull(2, { ...limited, last: "pull", reach: "pull" }), pull(3, { ...limited, last: "merge", reach: "merge" }),
+    pull(4, { ...limited, last: "merge", reach: "pull" }), pull(5, { ...limited, last: "merge", reach: "merge", reach_by: "user" }),
+  ];
+  const held = (wish: "pull" | "merge" | "qa") => heldByLimit(pulls, wish).map(({ number }) => number);
+  expect(held("qa")).toEqual([2, 3]);
+  expect(held("merge")).toEqual([2]);
+  expect(held("pull")).toEqual([]);
 });

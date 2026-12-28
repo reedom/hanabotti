@@ -2010,7 +2010,7 @@ mod tests {
     /// Two pull requests. The second one ends with the merge.
     fn add_pulls(fixture: &Fixture) {
         let new = |number| NewPull::new(PullKey { repo: "acme/app".into(), number }, None);
-        let short = NewPull { last: Step::Merge, ..new(2) };
+        let short = NewPull { last: crate::last_step::LastStep::of_repository(Step::Merge), ..new(2) };
         fixture.state.ledger.lock().unwrap().register("Label", &[new(1), short], 1).unwrap();
     }
 

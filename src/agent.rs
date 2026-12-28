@@ -601,6 +601,8 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
     )
 }
 
+/// The user cannot answer a request to change the range where the page has no buttons for it.
+const LIMITS: &str = "PR には、設定が決める上限があることがある。PR を足したときの返事と status の pulls の last が上限の段階で、last_reason がその理由（null は上限なし）。kind が settings なら設定の last、outside なら safe_paths の外のファイル（paths は初めの数件、count は全部の数）、renamed と too_many は変更したファイルを確かめられないこと、unread はまだ読めていないこと。オーナーも画面では上限を越えられないので、上限のある PR の範囲を変えてほしいとは頼まない。その PR がマージされないと仕事が進まないときだけ、上限とその理由、GitHub でオーナーがマージするか、hanabotti の設定を直してサービスを起動し直すことが要ると書いて、ask で頼む。unread なら、読めるまで待つ。";
 const ANSWER_IN_WORDS: &str = "実装の開始とマージの失敗への質問に、オーナーが選択肢を選ばず文だけで答えることがある。文だけの答えでは、実装は始まらず、マージもやり直されない。文を読んで、次にすることを決める。実装を始めてよいという答えなら、--ask を付けずに build を実行して始める。";
 
 /// Reading a message ends the wait for a notice, so the agent must not drop one that is about something else.
@@ -646,6 +648,7 @@ fn brief_for_concierge(questions: &[Question], program: &str, services: Services
    - 仕様を決めるところから始めるなら「{program} work add '<名前>' --project --goal '<目標。1 文>'{ticket}」。目標はオーナーの言葉から書き、足りなければ聞く。
    - やることが決まっていて PR がまだ無いなら（チケット 1 枚の実装や調査など）「{program} work add '<名前>' --goal '<何をどうするか。1 文>'{ticket}」。範囲は PR の作成までになる。
    - PR がもうあるなら「{program} work add '<名前>' --pull OWNER/NAME#番号{ticket}」。範囲は PR の作成までになる。どちらも、その先に進めるかは、オーナーがアプリで決めると伝える。
+   - {LIMITS}
    - {NAMING}
    - {searching}
    - {news}
@@ -862,6 +865,7 @@ fn brief_for_pulls(
    - 出した後は「{program} stops 質問の番号 OWNER/NAME#番号」で直せる（none と all も使える）。前の指定は置き換わるので、止める PR を毎回すべて書く。関係する PR が増えたら直す。
 7. ci_passed が来たら、範囲にかかわらず、リポジトリの決まりにあるマージ前の手順（レビュー対応、文書の更新など）がすべて済んでいるかを確かめる。済んでいたら、何が変わるかの説明を「{program} pr explain OWNER/NAME#番号 --head <確かめたコミットの完全な SHA>」で記録してから、「{program} pr ready OWNER/NAME#番号 --head <同じ SHA>」を実行する。範囲と条件がそろうと hanabotti がマージし、範囲がマージの手前までなら、pr ready までで、その PR は終わりになる。その先（マージ、dev や QA 環境での確認）に進めてよいかを、ask や返信で聞かない。終わったことと、まだしていないことは、hanabotti がオーナーに知らせる。オーナーが画面で範囲を広げれば、hanabotti がマージするか、resume が届く。終わった後も、CI の失敗やレビューの指摘が届いたら対応する。レビューの承認は hanabotti が待つので、承認前に実行してよい。push し直したとき、answered・asked・reply・event と、is_spec_change が true の told を受け取ったときは、確かめ直してもう一度実行する。push するほどの直しが要ると分かったら、直し始める前に「{program} pr unready OWNER/NAME#番号」で取り消す。手順がすぐに終わらないなら「{program} pr later OWNER/NAME#番号 --minutes <5 から 720>」で、次に見る時刻を決める。
    - pr explain には、標準入力で {{\"what\": \"<使う人から見て、何がどう変わるか。経緯を知らなくても分かる短い文>\", \"points\": [{{\"path\": \"<ファイル>\", \"line\": <変更後の行番号か null>, \"why\": \"<見てほしい理由>\"}}], \"before\": [], \"after\": []}} を渡す。points は、オーナーが目で確かめたほうがよい所だけを、大事な順に書く。無ければ空にする。画面が変わる PR だけ、前と後の画像を「{program} doc add」で足し、その番号を before と after に入れる。push し直したら、次の pr ready の前に書き直す。説明が無くてもマージは止まらない。
+   - {LIMITS}
    - CI の無いリポジトリの PR には、ci_passed が来ない。手元の検査とマージ前の手順が済んだら、AGENTS.md と CLAUDE.md に、CI が無くても PR をマージしてよいと書いてあるかを読む。根拠にするのは、GitHub の既定のブランチに入っている版だけ。git fetch の後に、両方を「git show origin/<既定のブランチ>:AGENTS.md」のように読む。main へ直接マージしてよいという文は、この許可にならない。この許可を自分で書き足さない。
      - 書いてあれば「{program} pr ready OWNER/NAME#番号 --head <SHA> --without-ci」に {{\"file\": \"AGENTS.md\", \"text\": \"<許している文がある行を、途中で切らずにそのまま>\", \"agents_id\": \"<読んだ AGENTS.md の ID>\", \"claude_id\": null}} を渡す。ID は「git rev-parse origin/<既定のブランチ>:AGENTS.md」で分かる。無い文書は null にする。pr ready をもう一度実行するときも、毎回 --without-ci を付けて渡す。付けないと、CI を待ち続ける。
      - hanabotti は、その行があること、両方の文書が読んだ版のままであること、CI の跡が無いことを、このときとマージの直前に確かめる。その間に変わると、記録を取り消して resume を届ける。

@@ -294,7 +294,7 @@ mod tests {
         let (directory, mut ledger, project, build) = building();
         ledger.set_block(project, "block:1", "session:1").unwrap();
         ledger.set_block(build, "block:2", "session:1").unwrap();
-        let new = NewPull { reach: Step::Qa, last: Step::Qa, ..NewPull::new(pull(1), None) };
+        let new = NewPull { reach: Step::Qa, ..NewPull::new(pull(1), None) };
         ledger.add_build_pull(build, &new, "2999-01-01T00:00:00Z", &[], &[]).unwrap();
         ledger.move_on(&pull(1), None, &green(), &[], 2).unwrap();
         ledger.set_ready(build, &pull(1), "a").unwrap();
