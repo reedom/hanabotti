@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 
 use super::outside::{self, CHANNEL, CHANNEL_NAME};
 use super::play::{Play, SECOND};
+use crate::away::News;
 use crate::build::{Message, Told};
 use crate::changes::{Changes, NewExplanation, Point};
 use crate::delivery::{NewPull, Step};
@@ -406,6 +407,8 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
         play.finish_old_pull(build, &pull, Step::Qa, over + HOUR)?;
     }
     play.ledger().set_phase(history, Phase::Qa)?;
+    let changed = "だれが、いつ、何を変えたかを、履歴の画面で見て、探せるようになった";
+    tell_news(play, history, changed, "", false, now - 90 * MINUTE)?;
     note(
         play,
         history,
@@ -442,6 +445,8 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
     };
     let waiting = play.ledger().add_task(copies, &wait, start + 2 * HOUR)?;
     play.cast.copies_task = waiting;
+    let changed = "控えの送り方が PDF に決まり、残りは送る時刻だけになった";
+    tell_news(play, copies, changed, "送る時刻を、請求の担当に確かめる", false, start + 2 * HOUR)?;
 
     let start = now - 7 * HOUR;
     let new = NewPull { reach: Step::Qa, ..NewPull::new(mail(), None) };
@@ -453,6 +458,7 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
     play.add_agent(mail_work, "/acme/notices", start)?;
     let until = if scene == Scene::S8 { Step::Merge } else { Step::Qa };
     play.finish_old_pull(mail_work, &mail(), until, start + HOUR)?;
+    tell_news(play, mail_work, "通知メールの書き方が、ほかのお知らせとそろった", "", false, start + HOUR)?;
 
     let start = now - 3 * HOUR;
     let slow = play.ledger().add_build(
@@ -550,6 +556,16 @@ fn note(play: &mut Play, work: i64, text: &str, reason: &str, now: i64) -> Resul
     play.ledger().add_note(work, NoteKind::Decision, text, reason, now).map(|_| ())
 }
 
+/// What the user reads after some time away.
+fn tell_news(play: &mut Play, work: i64, changed: &str, next: &str, is_owner_turn: bool, now: i64) -> Result<()> {
+    let news = News { changed: changed.into(), next: next.into(), is_owner_turn };
+    let mut ledger = play.ledger();
+    if let Some(unread) = ledger.tell_news(work, &news, None, now)? {
+        ledger.tell_news(work, &news, Some(unread.id), now)?;
+    }
+    Ok(())
+}
+
 fn question(title: &str) -> NewQuestion {
     // A lesson has every field, and nothing but these differs.
     NewQuestion {
@@ -613,7 +629,8 @@ fn ask(play: &mut Play, main: i64, now: i64) -> Result<()> {
     ledger.start_waiting(session, now)?;
     drop(ledger);
     play.cast.questions = asked;
-    Ok(())
+    let changed = "一覧が遅い理由が分かり、ページに分ける進め方が決まった";
+    tell_news(play, main, changed, "1 ページに出す件数を、あなたが選ぶ", true, now)
 }
 
 fn ask_about_empty(ledger: &mut Ledger, main: i64, now: i64) -> Result<i64> {
@@ -681,6 +698,8 @@ pub(super) fn answered(play: &mut Play, work: i64, question: i64, now: i64) -> R
     if !play.cast.questions.is_empty() {
         return Ok(());
     }
+    let next = "動くものができたら、1 万件で速さを確かめる";
+    tell_news(play, work, "1 ページの件数が決まり、一覧の実装が始まった", next, false, now)?;
     play.later(work, now + 2 * SECOND, move |play, at| {
         let plan = BuildPlan { cwd: FOLDER.into() };
         let build = play.ledger().start_unasked_build(work, &plan, "一覧をページに分け、絞り込みを足す", at)?;
@@ -840,6 +859,10 @@ pub(super) fn finished(play: &mut Play, pull: &PullKey, now: i64) -> Result<()> 
     let tickets = if *pull == list() { &TASKS[..] } else { &[CSV] };
     for (title, key, _) in tickets.iter().filter(|_| *pull == list() || *pull == csv()) {
         move_ticket(play, key, title, DONE, now)?;
+    }
+    if let Some(main) = play.cast.main.filter(|_| *pull == list()) {
+        let changed = "見積書の一覧がページに分かれ、担当者で絞り込めるようになった";
+        tell_news(play, main, changed, "一覧を CSV で書き出せるようにする", false, now)?;
     }
     Ok(())
 }

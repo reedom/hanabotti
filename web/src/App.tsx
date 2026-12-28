@@ -170,7 +170,7 @@ export function App() {
           <a href="/inbox">連絡{body && body.attention > 0 ? ` 要対応 ${body.attention}` : ""}</a>
         </nav>
       </header>
-      {away && !away.is_read && <AwaySummary away={away} questions={questions} now={now} onError={setReport} />}
+      {away && !away.is_read && <AwaySummary away={away} works={works} waiting={waiting} now={now} onError={setReport} />}
       {overdue(lessons, works, questions).map(({ work, must }) => (
         <p key={work.id} className="overdue">
           「{work.name}」は最後まで進んだが、<a href={`/lessons#work-${work.id}`}>必ず理解することが {must} 件残っている</a>
@@ -191,7 +191,7 @@ export function App() {
           onError={setReport}
         />
         <ClosedList closed={closed} now={now} />
-        {away?.is_read && <ReadAway away={away} questions={questions} now={now} />}
+        {away?.is_read && <ReadAway away={away} works={works} now={now} />}
       </main>
     </>,
     "仕事の一覧のページ",
