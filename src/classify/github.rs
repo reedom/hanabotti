@@ -1,7 +1,8 @@
 //! Messages from the GitHub app.
-use super::{collapse_spaces, links, plain, source_id, split_at_first_verb, unclassified, unescape};
+use super::{collapse_spaces, links, plain, source_id, split_at_first_verb, unclassified, unescape, with_links};
 use crate::config::{Config, SlackSettings};
 use crate::slack::Message;
+use crate::standing::Standing;
 use crate::store::{Action, Level, NewEvent, Source};
 
 const VERBS: [&str; 8] = [
@@ -54,12 +55,16 @@ pub(crate) fn is_ignored(actor: &str, config: &Config) -> bool {
     config.ignored_actors.iter().any(|ignored| ignored == actor)
 }
 
+/// Whether it is a bot, or an account under which an AI writes reviews.
+pub(crate) fn is_automated(actor: &str, config: &Config) -> bool {
+    actor.ends_with("[bot]") || config.ai_reviewers.iter().any(|reviewer| reviewer == actor)
+}
+
 /// The level, the kind and the summary of the event.
 pub(crate) fn describe(activity: Activity, actor: &str, body: &str, config: &Config) -> (Level, &'static str, String) {
     let (level, kind, label) = activity.rules();
-    let is_automated = actor.ends_with("[bot]") || config.ai_reviewers.iter().any(|reviewer| reviewer == actor);
     // A request for a personal review counts whoever triggers it.
-    let level = if is_automated && activity != Activity::ReviewRequest { Level::Info } else { level };
+    let level = if is_automated(actor, config) && activity != Activity::ReviewRequest { Level::Info } else { level };
     let summary = if body.is_empty() { label.to_string() } else { format!("{label}: {body}") };
     (level, kind, summary)
 }
@@ -114,7 +119,9 @@ pub fn classify(message: &Message, slack: &SlackSettings, config: &Config) -> Ve
         return vec![Action::Ignore];
     }
     let base = unclassified(message, slack, Source::Github);
-    let Some(subject) = subject(&message.text) else {
+    // Below the first line come the words of others, whose links say nothing about where this happened.
+    let first_line = message.text.lines().next().unwrap_or_default();
+    let Some(subject) = subject(first_line) else {
         return vec![Action::Record(base)];
     };
     let base = NewEvent {
@@ -138,5 +145,18 @@ pub fn classify(message: &Message, slack: &SlackSettings, config: &Config) -> Ve
         _ => Activity::Closed,
     };
     let (level, kind, summary) = describe(activity, actor, &plain(&message.body), config);
-    vec![Action::Record(NewEvent { level, kind: kind.to_string(), summary, unclassified: false, ..base })]
+    // The app does not say what the author may do in the repository.
+    let is_written = matches!(activity, Activity::ChangesRequested | Activity::Comment | Activity::Mention);
+    let standing = (is_written && !is_automated(actor, config)).then_some(Standing::Unchecked);
+    // Nobody was asked who wrote the description of the pull request.
+    let text = if activity == Activity::ReviewRequest { with_links(first_line) } else { base.text.clone() };
+    vec![Action::Record(NewEvent {
+        level,
+        kind: kind.to_string(),
+        summary,
+        unclassified: false,
+        standing,
+        text,
+        ..base
+    })]
 }

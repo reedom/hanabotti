@@ -50,6 +50,7 @@ pub mod server;
 mod shared;
 pub mod slack;
 pub mod stage;
+pub mod standing;
 mod startup;
 pub mod store;
 pub mod subagents;

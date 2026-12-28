@@ -4,6 +4,7 @@ import { Bar, Extra } from "./Bar";
 import type { BoardBody } from "./generated/BoardBody";
 import type { Item } from "./generated/Item";
 import type { Source } from "./generated/Source";
+import type { Standing } from "./generated/Standing";
 import { ago } from "./labels";
 
 const SOURCES: Record<Source, string> = { github: "GitHub", linear: "Linear", slack: "Slack", claude: "Claude" };
@@ -13,6 +14,13 @@ const CONNECTIONS: Record<string, string> = {
   incomplete: "Slack の一部を取得できていない（取りこぼしの可能性）",
   auth_failed: "Slack に接続できていない（認可が失効）",
   off: "Slack は使っていない",
+};
+
+/** Why no agent got one of the messages. */
+const STANDINGS: Record<Standing, string | null> = {
+  unchecked: null,
+  outsider: "リポジトリの外の人から",
+  unknown: "リポジトリの人か確かめられない人から",
 };
 
 /** How many more messages of a list show at a time. */
@@ -35,6 +43,9 @@ function Items({ items, onDone, onError }: { items: Item[]; onDone: () => void; 
             <p>
               {item.title}
               {item.unclassified && <span className="tag">未分類</span>}
+              {item.withheld && STANDINGS[item.withheld] && (
+                <span className="tag" title="エージェントには渡していない">{STANDINGS[item.withheld]}</span>
+              )}
               {item.open_events > 1 && <span className="tag">{item.open_events} 件</span>}
             </p>
             <p className="muted summary-text">{item.actor ? `${item.actor}: ${item.summary}` : item.summary}</p>

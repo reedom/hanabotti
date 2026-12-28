@@ -14,6 +14,7 @@ kusara:
     - src/routing.rs
     - src/feedback.rs
     - src/feedback/
+    - src/standing.rs
 ---
 
 # 外からの連絡
@@ -83,13 +84,43 @@ flowchart TB
 - レビュー依頼は、自分あての依頼がある開いた PR を検索する。依頼した時刻が `source_id` に入るので、もう一度頼まれると再び出る。検索にすべて答えが返ったときだけ、無くなった依頼を済みにする。
 - 試しの実行（`HANABOTTI_DB`）で本物の `gh` を使うときは、通知とレビュー依頼を読まない。
 
+## 書いた人を確かめる
+
+公開のリポジトリでは、だれでも PR と issue にコメントを書ける。知らない人の指示がエージェントに届かないように、書き込める人のコメント、レビュー、修正の依頼、メンションだけを渡す。非公開のリポジトリでは、全員のものを渡す。
+
+確かめてから渡すまでが分かる図。
+
+```mermaid
+flowchart TB
+    event["人が GitHub に書いたもの"] --> private{"非公開の<br>リポジトリか"}
+    private -->|"はい"| give["渡す"]
+    private -->|"いいえ"| ask{"自分は、そのリポジトリに<br>書き込めるか"}
+    ask -->|"いいえ"| unknown["渡さない<br>「リポジトリの人か確かめられない」"]
+    ask -->|"はい"| permission{"書いた人の権限は"}
+    permission -->|"write、admin"| give
+    permission -->|"read、none"| outsider["渡さない<br>「リポジトリの外の人」"]
+    permission -->|"GitHub が答えない"| again["渡さず、後でもう一度尋ねる"]
+```
+
+- 権限は `repos/OWNER/NAME/collaborators/名前/permission` で尋ねる。`maintain` は `write`、`triage` は `read` として返る。`authorAssociation` は使わない。`MEMBER` は組織の一員、`COLLABORATOR` は招かれた人というだけで、読むだけの人も含むため。
+- 自分に書き込みの権限が無いリポジトリでは、GitHub がほかの人の権限を答えない。
+- bot と `ai_reviewers` は、権限を尋ねずに、これまでの決まりで扱う。
+- 直接読むときは、読んだその場で尋ねる。尋ねられなければ、その PR を読めなかったものとして扱い、次の確認で読み直す。
+- Slack の GitHub アプリの通知は、`unchecked` として記録し、サービスが 1 秒ごとに見つけて尋ねる。失敗したら 60 秒後にやり直す。通知の名前は Slack の名前のことがあるので使わず、リンクにあるコメントやレビューの番号で、書いた人を GitHub から引く。
+- リンクに番号が無い通知（修正の依頼など）では、その PR か issue の作者と、直前の 10 分に書いた人が、全員書き込めるときだけ渡す。だれのものか決められないため。bot は数えない。その間に書いた人が見つからないときと、コメントやレビューが多く、その間のものを全部は見られないときは、確かめられないものとして扱う。ディスカッションと、消されたコメントは、確かめられないものとして扱う。
+- 通知のリンクは 1 行目からだけ読む。2 行目からは人が書いた文なので、そこにあるリンクで、確かめる相手を選べないようにする。レビュー依頼では、1 行目だけを渡す。
+- 渡さないものは連絡の一覧と Mac の通知に出し、オーナーが読んで決める。総合コンシェルジュにも渡さない。エージェントを起こさず、「マージしてよい」も取り消さない。取り消すと、だれでも他人のマージを止められるため。
+- Slack から来たものを尋ねている間は、その PR をマージしない。渡さないと決まれば、止めない。
+
+確かめるのは書いた人だけ。PR と issue の題は、書き込めない人が付けたものでも、書き込める人のコメントに添えて渡る。エージェントが自分で `gh` を使って読むものと、Slack のチャンネルに GitHub のアプリが投稿したもの（見ているチャンネルの投稿と、チャンネルでの自分あてのメンション）にも、この確認は効かない。
+
 ## 宛先の決め方
 
 連絡の一覧に入った出来事を、どの仕事に渡すかの決め方が分かる図。
 
 ```mermaid
 flowchart TB
-    event["新しい出来事"] --> kind{"どこから<br>来たか"}
+    event["新しい出来事<br>（渡してよいもの）"] --> kind{"どこから<br>来たか"}
     kind -->|"GitHub"| pull{"登録した<br>PR か"}
     kind -->|"Linear"| ticket{"チケットを持つ<br>仕事があるか"}
     kind -->|"Slack"| text{"仕事が 1 つに<br>決まるか"}
@@ -117,4 +148,4 @@ flowchart TB
 
 ## 関係するファイル
 
-`src/slack/socket.rs`（受信）、`src/slack/catchup.rs`（読み直し）、`src/classify.rs` と `src/classify/`（仕分け）、`src/store.rs`（出来事の記録）、`src/follow.rs`（見ている場所）、`src/routing.rs`（宛先）、`src/feedback.rs`（GitHub のコメントとレビューを直接読む）、`src/feedback/inbox.rs`（通知とレビュー依頼）
+`src/slack/socket.rs`（受信）、`src/slack/catchup.rs`（読み直し）、`src/classify.rs` と `src/classify/`（仕分け）、`src/store.rs`（出来事の記録）、`src/follow.rs`（見ている場所）、`src/routing.rs`（宛先）、`src/feedback.rs`（GitHub のコメントとレビューを直接読む）、`src/feedback/inbox.rs`（通知とレビュー依頼）、`src/standing.rs`（書いた人の確認）

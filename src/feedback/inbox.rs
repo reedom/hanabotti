@@ -154,6 +154,7 @@ async fn look_for_requests(direct: &Direct<'_>, github: &Gh, ledger: &Mutex<Ledg
             target: request.url,
             occurred_at: request.at_ms,
             unclassified: false,
+            standing: None,
         });
     }
     direct.record(ledger, new, now)?;

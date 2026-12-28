@@ -116,6 +116,7 @@ mod tests {
             notified_at: None,
             done: false,
             unclassified: false,
+            withheld: None,
         }
     }
 

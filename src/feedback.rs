@@ -1,16 +1,18 @@
 //! Reads what others wrote on GitHub, for a machine on which the GitHub app in Slack does not tell it.
 pub mod inbox;
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::classify::{Activity, describe, is_ignored};
+use crate::classify::{Activity, describe, is_automated, is_ignored};
 use crate::config::Config;
 use crate::github::Gh;
 use crate::ledger::{Ledger, PullKey};
 use crate::slack::catchup::{DAY_MS, date};
+use crate::standing::{Access, FIELDS, Standing};
 use crate::store::{Action, NewEvent, Source, Store};
 
 /// How far the first look at something goes back.
@@ -46,6 +48,8 @@ pub struct Remark {
     pub body: String,
     pub url: String,
     pub at_ms: i64,
+    /// None when agents may read it.
+    pub standing: Option<Standing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +143,8 @@ pub fn events(conversation: &Conversation, config: &Config) -> Vec<NewEvent> {
             target: remark.url.clone(),
             occurred_at: remark.at_ms,
             unclassified: false,
+            // The rules for reviews by an AI do not depend on what its account may do.
+            standing: remark.standing.filter(|_| !is_automated(&remark.author, config)),
         })
     };
     conversation.remarks.iter().filter_map(event).collect()
@@ -249,6 +255,7 @@ fn remark(node: &Value, written: Written, published_at: &str) -> Result<Option<R
         body: text(node, "body")?.trim().to_string(),
         url: text(node, "url")?.to_string(),
         at_ms: parse_time(text(node, published_at)?)?,
+        standing: None,
     }))
 }
 
@@ -286,7 +293,7 @@ impl Gh {
         let declaration = if before.is_some() { ",$before:String" } else { "" };
         let query = format!(
             "query($owner:String!,$name:String!,$number:Int!{declaration}){{viewer{{login}} \
-             repository(owner:$owner,name:$name){{nameWithOwner issueOrPullRequest(number:$number){{{fields}}}}}}}"
+             repository(owner:$owner,name:$name){{nameWithOwner {FIELDS} issueOrPullRequest(number:$number){{{fields}}}}}}}"
         );
         let mut variables = vec![("owner", owner), ("name", name), ("number", number.as_str())];
         variables.extend(before.map(|before| ("before", before)));
@@ -297,7 +304,7 @@ impl Gh {
         Ok(data)
     }
 
-    async fn comments_of(&self, subject: &PullKey, since_ms: i64) -> Result<Conversation> {
+    async fn comments_of(&self, subject: &PullKey, since_ms: i64) -> Result<(Conversation, Access)> {
         let before_variable = |before: &Option<String>| if before.is_some() { ",before:$before" } else { "" };
         let mut before = None;
         let mut remarks = vec![];
@@ -323,12 +330,13 @@ impl Gh {
             before = page(&node["comments"], "hasPreviousPage", "startCursor")?;
             if is_older || before.is_none() {
                 let repository = text(&data["repository"], "nameWithOwner")?;
-                return Ok(Conversation {
+                let conversation = Conversation {
                     subject: PullKey { repo: repository.to_string(), number: subject.number },
                     title: text(node, "title")?.to_string(),
                     viewer: text(&data["viewer"], "login")?.to_string(),
                     remarks,
-                });
+                };
+                return Ok((conversation, Access::of(&data["repository"])?));
             }
         }
     }
@@ -387,10 +395,18 @@ impl Gh {
 
 impl Comments for Gh {
     async fn conversation(&self, subject: &PullKey, since_ms: i64) -> Result<Conversation> {
-        let mut conversation = self.comments_of(subject, since_ms).await?;
+        let (mut conversation, access) = self.comments_of(subject, since_ms).await?;
         conversation.remarks.extend(self.reviews_of(subject, since_ms).await?);
         conversation.remarks.retain(|remark| remark.at_ms >= since_ms);
         conversation.remarks.sort_by_key(|remark| (remark.at_ms, remark.id));
+        let mut standings: HashMap<String, Option<Standing>> = HashMap::new();
+        for remark in &mut conversation.remarks {
+            if !standings.contains_key(&remark.author) {
+                let standing = self.standing_of(&conversation.subject.repo, access, &remark.author).await?;
+                standings.insert(remark.author.clone(), standing);
+            }
+            remark.standing = standings[&remark.author];
+        }
         Ok(conversation)
     }
 }

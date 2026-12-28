@@ -1257,7 +1257,10 @@ pub(crate) mod tests {
 
     pub(crate) fn ledger() -> (tempfile::TempDir, Ledger) {
         let directory = tempfile::tempdir().unwrap();
-        let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
+        let path = directory.path().join("data/test.db");
+        // As the service does, because the events are in the same database.
+        crate::store::Store::open(&path).unwrap();
+        let ledger = Ledger::open(&path).unwrap();
         (directory, ledger)
     }
 

@@ -201,6 +201,7 @@ mod tests {
         Answer, Depth, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, PromptAnswer, QuestionKind, QuestionState, TRY_AGAIN,
         about_lesson,
     };
+    use crate::standing::Standing;
     use crate::store::{Action, Level, Store};
     use crate::without_ci::Grounds;
     use crate::without_ci::tests::{grounds, permission};
@@ -1146,6 +1147,17 @@ mod tests {
         machine.call_ready();
         machine.poll(75_000).await;
         assert_eq!(merges(&machine.server), 1);
+    }
+
+    #[tokio::test]
+    async fn a_comment_of_a_stranger_stops_no_merge_and_wakes_nobody() {
+        let machine = Machine::ready().await;
+        machine.inbox();
+        machine.write(1, "stranger", now() + 10_000);
+        machine.server.said.lock().unwrap().as_mut().unwrap()[0].standing = Some(Standing::Outsider);
+        machine.poll(25_000).await;
+        assert_eq!((merges(&machine.server), machine.inbox()), (1, vec![]));
+        assert_eq!(machine.items(), [("github:acme/app#1".to_string(), Level::Attention)]);
     }
 
     #[tokio::test]

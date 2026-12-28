@@ -506,6 +506,7 @@ fn add_items(play: &mut Play, now: i64) -> Result<()> {
             target: "https://example.com/".into(),
             occurred_at: now - age,
             unclassified: false,
+            standing: None,
         };
         store.apply(&Action::Record(event), now)?;
     }
