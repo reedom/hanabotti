@@ -116,13 +116,23 @@ fn recent_authors(node: &Value, told_at: i64) -> Result<Vec<String>> {
         }
         let at = parse_time(text(thing, time)?)?;
         if (told_at - TOLD_WITHIN_MS..=told_at + CLOCK_ERROR_MS).contains(&at) {
-            found.push(login(&thing["author"])?);
+            let author = login(&thing["author"])?;
+            // The app named a person, so that a bot is not the one.
+            if !author.ends_with("[bot]") {
+                found.push(author);
+            }
         }
         Ok(())
     };
     add(node, "createdAt")?;
-    for comment in list(&node["comments"])? {
+    let comments = list(&node["comments"])?;
+    for comment in comments {
         add(comment, "createdAt")?;
+    }
+    if let (Some(oldest), Some(_)) = (comments.first(), page(&node["comments"], "hasPreviousPage", "startCursor")?)
+        && parse_time(text(oldest, "createdAt")?)? >= told_at - TOLD_WITHIN_MS
+    {
+        return Ok(vec![]);
     }
     // An issue has none.
     if !node["reviews"].is_null() {
@@ -186,7 +196,9 @@ impl Gh {
         }
         let (owner, name) = subject.repo.split_once('/').context("a repository without an owner")?;
         let author = "author{login __typename}";
-        let written = format!("createdAt {author} comments(last:50){{nodes{{createdAt {author}}}}}");
+        let written = format!(
+            "createdAt {author} comments(last:50){{pageInfo{{hasPreviousPage startCursor}} nodes{{createdAt {author}}}}}"
+        );
         let query = format!(
             "query($owner:String!,$name:String!,$number:Int!){{repository(owner:$owner,name:$name){{\
              issueOrPullRequest(number:$number){{... on Issue{{{written}}} ... on PullRequest{{{written} \

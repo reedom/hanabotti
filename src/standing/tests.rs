@@ -177,13 +177,14 @@ async fn without_a_comment_in_the_link_everybody_who_wrote_just_then_has_to_be_a
         ("writer", vec![review("writer", just_now)], vec![by("stranger", "createdAt", just_now)], outsider),
         // The words of a stranger may be old, and edited just now.
         ("stranger", vec![review("writer", just_now)], vec![], outsider),
-        ("stranger", vec![], vec![bot(just_now)], outsider),
+        ("stranger", vec![], vec![bot(just_now)], Some(Standing::Unknown)),
+        ("writer", vec![], vec![bot(just_now)], Some(Standing::Unknown)),
         // Whatever the app told of is not among what GitHub lists.
         ("writer", vec![review("stranger", long_ago)], vec![], Some(Standing::Unknown)),
         ("bot", vec![], vec![bot(just_now)], Some(Standing::Unknown)),
     ] {
         let mut node = if author == "bot" { bot(long_ago) } else { by(author, "createdAt", long_ago) };
-        node["comments"] = json!({ "nodes": comments });
+        node["comments"] = json!({ "pageInfo": { "hasPreviousPage": false }, "nodes": comments });
         node["reviews"] = json!({ "pageInfo": { "hasPreviousPage": false }, "nodes": reviews });
         let around = json!({ "data": { "repository": { "issueOrPullRequest": node } } });
         let mut machine = Machine::new(false, "ADMIN");
@@ -199,12 +200,31 @@ fn an_older_review_may_have_been_submitted_now() {
     let by_writer = json!({ "login": "writer", "__typename": "User" });
     let at = "2026-12-22T11:59:58Z";
     let mut node = json!({
-        "author": by_writer, "createdAt": at, "comments": { "nodes": [] },
+        "author": by_writer, "createdAt": at, "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
         "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] }
     });
     assert_eq!(recent_authors(&node, now()).unwrap(), ["writer", "writer"]);
     node["reviews"]["pageInfo"] = json!({ "hasPreviousPage": true, "startCursor": "R1" });
     assert!(recent_authors(&node, now()).unwrap().is_empty());
+}
+
+#[test]
+fn more_comments_than_listed_may_hide_somebody_who_wrote_now() {
+    let by_writer = json!({ "login": "writer", "__typename": "User" });
+    let with_oldest = |at: &str| {
+        json!({
+            "author": by_writer, "createdAt": "2026-12-22T10:00:00Z", "reviews": null,
+            "comments": {
+                "pageInfo": { "hasPreviousPage": true, "startCursor": "C1" },
+                "nodes": [
+                    { "createdAt": at, "author": by_writer },
+                    { "createdAt": "2026-12-22T11:59:58Z", "author": by_writer },
+                ],
+            },
+        })
+    };
+    assert!(recent_authors(&with_oldest("2026-12-22T11:59:00Z"), now()).unwrap().is_empty());
+    assert_eq!(recent_authors(&with_oldest("2026-12-22T11:00:00Z"), now()).unwrap(), ["writer", "writer"]);
 }
 
 #[tokio::test]
