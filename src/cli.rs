@@ -51,7 +51,7 @@ pub const USAGE: &str = "usage:
   hanabotti work remove WORK
   hanabotti spawn WORK --cwd DIRECTORY
   hanabotti concierge --cwd DIRECTORY
-  hanabotti stage start [S1..S10] | next | stop   shows made-up works for filming, apart from the usual ones
+  hanabotti stage start [S1..S11] | next | stop   shows made-up works for filming, apart from the usual ones
   hanabotti trial start --terminal NAME --folder PATH | stop   runs real agents to try things out, apart from the usual ones
   hanabotti pass DELIVERY --to WORK
   hanabotti done DELIVERY

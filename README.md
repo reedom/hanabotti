@@ -40,7 +40,7 @@ https://github.com/reedom/hanabotti を clone して、docs/guide/install.md を
 
 作業ごとの線が、実装、PR、マージ、dev と QA の確認へ伸びていきます。動いているエージェントの顔が、いまいる所に出ます。
 
-<img src="docs/images/route.png" width="634" alt="路線図。2 つの作業は実装の所に作業中の顔があり、終わった 2 つの作業にはチェックが付いている">
+<img src="docs/images/route.png" width="634" alt="路線図。4 つの作業が、上から QA の確認待ち、dev の確認待ち、PR のテスト中、実装中の所にいる。実装中の作業には、エージェントの顔が出ている">
 
 ### <img src="docs/images/face-idle.svg" width="28" alt=""> 分からない所を、指して聞ける
 
