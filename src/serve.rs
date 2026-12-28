@@ -32,6 +32,7 @@ use crate::server::{self, AppState, Push};
 use crate::slack::api::{SlackApi, SlackError, TRIAL_URL_VARIABLE};
 use crate::slack::catchup::{History, catch_up, store_message};
 use crate::slack::socket::{self, ConnectionState, SocketEvent};
+use crate::standing;
 use crate::store::{Source, Store};
 use crate::terminal::{Presence, Terminal};
 use crate::unapproved;
@@ -138,6 +139,7 @@ pub(crate) async fn serve(config: Config, listener: TcpListener, controls: Route
         inbox::keep_looking(direct.as_ref(), &github, &ledger, &inbox_failing),
         logins::keep_checking(gcloud.as_ref(), &ledger),
         routing::keep_routing(&ledger, &config, &routing_failing),
+        standing::keep_checking(&github, &store, &ledger, &config),
         usage::keep_counting(&ledger),
     )?;
     Ok(())
@@ -367,6 +369,7 @@ mod tests {
             target: "block:1".into(),
             occurred_at: 1,
             unclassified: false,
+            standing: None,
         };
         store.apply(&Action::Record(event), 1).unwrap();
         let store = Mutex::new(store);

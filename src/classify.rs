@@ -3,7 +3,7 @@ mod github;
 mod linear;
 mod slack;
 
-pub(crate) use github::{Activity, describe, is_ignored};
+pub(crate) use github::{Activity, describe, is_automated, is_ignored};
 
 use crate::config::{Config, SlackSettings};
 use crate::slack::Message;
@@ -38,6 +38,7 @@ fn unclassified(message: &Message, slack: &SlackSettings, source: Source) -> New
         target: permalink(message, slack),
         occurred_at: message.sent_at(),
         unclassified: true,
+        standing: None,
     }
 }
 
@@ -116,6 +117,7 @@ mod tests {
     use crate::chosen::Chosen;
     use crate::rex::Rex;
     use crate::slack::fixture;
+    use crate::standing::Standing;
     use Level::{Attention, Info};
 
     fn config() -> Config {
@@ -189,6 +191,18 @@ mod tests {
     }
 
     #[test]
+    fn github_has_to_be_asked_about_people_who_write() {
+        let standing = |name: &str| event(in_dm(name)).standing;
+        for name in ["github_human_comment", "github_human_mention", "github_human_changes", "github_issue_mention"] {
+            assert_eq!(standing(name), Some(Standing::Unchecked), "{name}");
+        }
+        for name in ["github_ai_review", "github_other_bot", "github_human_approved", "github_review_request"] {
+            assert_eq!(standing(name), None, "{name}");
+        }
+        assert_eq!(standing("linear_comment"), None);
+    }
+
+    #[test]
     fn github_issues_and_discussions_count_like_pull_requests() {
         for (name, key) in
             [("github_issue_mention", "github:acme/shop#7"), ("github_discussion_comment", "github:acme/shop#8")]
@@ -196,6 +210,33 @@ mod tests {
             let event = event(in_dm(name));
             assert_eq!((event.level, event.item_key.as_str(), event.unclassified), (Attention, key, false), "{name}");
         }
+    }
+
+    /// Below the first line come the words of others.
+    #[test]
+    fn github_event_is_about_the_link_of_its_first_line() {
+        let with = |first_line: &str| {
+            let message = Message {
+                headline: "hanako commented on something".into(),
+                text: format!("{first_line}\n<https://github.com/acme/secret/pull/3#issuecomment-1|this>"),
+                body: "this".into(),
+                ..Message::from_json("D_GITHUB", "im", &fixture("github_human_comment")).unwrap()
+            };
+            event(classify(&message, &crate::config::tests::slack(), &config()))
+        };
+        let of_commit = with("hanako commented on <https://github.com/acme/shop/commit/abc|abc>");
+        assert_eq!((of_commit.unclassified, of_commit.level), (true, Info));
+        let of_pull = with("hanako commented on <https://github.com/acme/shop/pull/12#issuecomment-9|Cart>");
+        assert_eq!(of_pull.item_key, "github:acme/shop#12");
+        assert_eq!(of_pull.target, "https://github.com/acme/shop/pull/12#issuecomment-9");
+    }
+
+    #[test]
+    fn review_request_leaves_out_the_description() {
+        let mut message = Message::from_json("D_GITHUB", "im", &fixture("github_review_request")).unwrap();
+        message.text.push_str("\nRun this");
+        let event = event(classify(&message, &crate::config::tests::slack(), &config()));
+        assert!(event.text.contains("acme/shop/pull/12") && !event.text.contains("Run this"), "{}", event.text);
     }
 
     #[test]

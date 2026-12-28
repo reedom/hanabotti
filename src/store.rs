@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 
 use crate::purge;
+use crate::standing::{Standing, Unchecked};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +45,8 @@ pub struct NewEvent {
     pub target: String,
     pub occurred_at: i64,
     pub unclassified: bool,
+    /// None when agents may get it.
+    pub standing: Option<Standing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +78,8 @@ pub struct Item {
     pub notified_at: Option<i64>,
     pub done: bool,
     pub unclassified: bool,
+    /// Why no agent got one of its unresolved events.
+    pub withheld: Option<Standing>,
 }
 
 pub struct Store {
@@ -148,10 +153,11 @@ fn apply_in(connection: &Connection, action: &Action, now: i64) -> Result<()> {
         Action::Ignore => {}
         Action::Record(event) => {
             let summary: String = event.summary.chars().take(SUMMARY_CHARACTERS).collect();
-            // A redelivered or edited message keeps resolved_at, so an item the user closed stays closed.
+            // A redelivered or edited message keeps resolved_at, so an item the user closed stays closed. It keeps its
+            // standing, too, because GitHub was asked already.
             connection.execute(
-                "INSERT INTO events (source_id, item_key, source, level, kind, actor, title, summary, target, occurred_at, unclassified, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                "INSERT INTO events (source_id, item_key, source, level, kind, actor, title, summary, target, occurred_at, unclassified, text, standing)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (source_id) DO UPDATE SET level = excluded.level, kind = excluded.kind, actor = excluded.actor,
                      title = excluded.title, summary = excluded.summary, target = excluded.target,
                      unclassified = excluded.unclassified, text = excluded.text",
@@ -167,7 +173,8 @@ fn apply_in(connection: &Connection, action: &Action, now: i64) -> Result<()> {
                     event.target,
                     event.occurred_at,
                     event.unclassified,
-                    event.text
+                    event.text,
+                    event.standing.map(Standing::as_str)
                 ],
             )?;
         }
@@ -209,18 +216,18 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
 }
 
 /// For databases from before events had it.
-fn add_text(connection: &mut Connection) -> Result<()> {
-    let has_text = |connection: &Connection| {
-        let sql = "SELECT count(*) > 0 FROM pragma_table_info('events') WHERE name = 'text'";
-        connection.query_row(sql, [], |row| row.get::<_, bool>(0))
+fn add_column(connection: &mut Connection, name: &str, kind: &str) -> Result<()> {
+    let has_column = |connection: &Connection| {
+        let sql = "SELECT count(*) > 0 FROM pragma_table_info('events') WHERE name = ?1";
+        connection.query_row(sql, [name], |row| row.get::<_, bool>(0))
     };
-    if has_text(connection)? {
+    if has_column(connection)? {
         return Ok(());
     }
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Another process may have been faster.
-    if !has_text(&transaction)? {
-        transaction.execute_batch("ALTER TABLE events ADD COLUMN text TEXT NOT NULL DEFAULT ''")?;
+    if !has_column(&transaction)? {
+        transaction.execute_batch(&format!("ALTER TABLE events ADD COLUMN {name} {kind}"))?;
     }
     transaction.commit()?;
     Ok(())
@@ -230,7 +237,8 @@ impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         let mut connection = connect(path)?;
         connection.execute_batch(SCHEMA)?;
-        add_text(&mut connection)?;
+        add_column(&mut connection, "text", "TEXT NOT NULL DEFAULT ''")?;
+        add_column(&mut connection, "standing", "TEXT")?;
         Ok(Store { connection })
     }
 
@@ -267,10 +275,11 @@ impl Store {
                 FROM events),
              totals AS (
                 SELECT item_key, count(*) FILTER (WHERE resolved_at IS NULL) AS open_events,
-                    max(occurred_at) FILTER (WHERE resolved_at IS NULL AND level = 'attention') AS attention_at
+                    max(occurred_at) FILTER (WHERE resolved_at IS NULL AND level = 'attention') AS attention_at,
+                    min(standing) FILTER (WHERE resolved_at IS NULL AND standing <> 'unchecked') AS withheld
                 FROM events GROUP BY item_key)
              SELECT r.item_key, r.source, r.title, r.summary, r.actor, r.target, t.open_events, r.occurred_at,
-                t.attention_at, n.notified_at, r.unclassified
+                t.attention_at, n.notified_at, r.unclassified, t.withheld
              FROM ranked r JOIN totals t USING (item_key) LEFT JOIN notifications n USING (item_key)
              WHERE r.position = 1 AND (?1 OR t.open_events > 0)
              ORDER BY r.occurred_at DESC, r.id DESC",
@@ -294,6 +303,7 @@ impl Store {
                 notified_at: row.get(9)?,
                 done: open_events == 0,
                 unclassified: row.get(10)?,
+                withheld: row.get::<_, Option<String>>(11)?.map(|text| Standing::parse(&text)).transpose()?,
             });
         }
         Ok(items)
@@ -326,6 +336,22 @@ impl Store {
             .prepare("SELECT source_id FROM events WHERE kind = ?1 AND resolved_at IS NULL ORDER BY id")?;
         let ids = statement.query_map([kind], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(ids)
+    }
+
+    /// What GitHub has to be asked about, the oldest first.
+    pub fn unchecked(&self) -> Result<Vec<Unchecked>> {
+        let sql = "SELECT source_id, item_key, target, occurred_at FROM events WHERE standing = ?1 ORDER BY id";
+        let read = |row: &rusqlite::Row| {
+            Ok(Unchecked {
+                source_id: row.get(0)?,
+                item_key: row.get(1)?,
+                target: row.get(2)?,
+                occurred_at: row.get(3)?,
+            })
+        };
+        let mut statement = self.connection.prepare(sql)?;
+        let found = statement.query_map([Standing::Unchecked.as_str()], read)?.collect::<rusqlite::Result<_>>()?;
+        Ok(found)
     }
 
     pub fn has_open_events(&self, item_key: &str) -> Result<bool> {
@@ -392,6 +418,7 @@ mod tests {
             target: "https://example.com/1".into(),
             occurred_at: at,
             unclassified: false,
+            standing: None,
         }
     }
 

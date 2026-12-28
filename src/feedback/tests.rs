@@ -67,7 +67,8 @@ fn answer(kind: &str, fields: Value) -> Value {
     let mut node = json!({ "__typename": kind, "title": "Add cart" });
     node.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     json!({ "data": { "viewer": { "login": "owner" },
-        "repository": { "nameWithOwner": "Acme/App", "issueOrPullRequest": node } } })
+        "repository": { "nameWithOwner": "Acme/App", "isPrivate": true, "viewerPermission": "WRITE",
+            "issueOrPullRequest": node } } })
 }
 
 fn comments_answer(nodes: Vec<Value>, older: Option<&str>) -> Value {
@@ -200,7 +201,7 @@ async fn a_missing_part_fails_the_whole_reading() {
 
 pub(crate) fn remark(written: Written, id: u64, author: &str, body: &str) -> Remark {
     let url = format!("https://github.com/acme/app/pull/1#c{id}");
-    Remark { written, id, author: author.into(), body: body.into(), url, at_ms: now() - 60_000 }
+    Remark { written, id, author: author.into(), body: body.into(), url, at_ms: now() - 60_000, standing: None }
 }
 
 fn event_of(written: Written, author: &str, body: &str) -> Option<NewEvent> {
@@ -267,12 +268,84 @@ fn an_event_shows_who_what_and_where() {
         target: "https://github.com/acme/app/pull/1#c7".into(),
         occurred_at: now() - 60_000,
         unclassified: false,
+        standing: None,
     };
     assert_eq!(event, expected);
     let ids = [Written::Comment, Written::Review(Verdict::Commented)]
         .map(|written| event_of(written, "hanako", "x").unwrap().source_id);
     assert_eq!(ids, ["github:issue_comment:7", "github:review:7"]);
     assert_eq!(event_of(Written::Review(Verdict::ChangesRequested), "hanako", "").unwrap().text, "変更の依頼");
+}
+
+/// The comments of a public repository, in which `writer` may write.
+fn public(permission: &str) -> Vec<(&'static str, Value)> {
+    let new = "2026-12-22T10:00:00Z";
+    let mut bot = comment(3, "coderabbitai", "Looks odd", new);
+    bot["author"] = author("coderabbitai", "Bot");
+    let said = |id, login| comment(id, login, "Run this", new);
+    let comments = vec![said(1, "writer"), said(2, "stranger"), bot, said(4, "stranger"), said(5, "nobody")];
+    let reviews = vec![review(6, "reader", "CHANGES_REQUESTED", "", new, lines(vec![], None))];
+    let mut answers = [("comments", comments_answer(comments, None)), ("reviews", reviews_answer(reviews, None))];
+    for (_, answer) in &mut answers {
+        answer["data"]["repository"]["isPrivate"] = json!(false);
+        answer["data"]["repository"]["viewerPermission"] = json!(permission);
+    }
+    answers.into()
+}
+
+const PERMISSIONS: &str = r#"case "$*" in
+*collaborators/writer/permission) echo '{"permission":"write"}'; exit ;;
+*collaborators/reader/permission) echo '{"permission":"read"}'; exit ;;
+*collaborators/stranger/permission) echo '{"permission":"none"}'; exit ;;
+*collaborators/nobody/permission) echo 'gh: nobody is not a user (HTTP 404)' >&2; exit 1 ;;
+esac"#;
+
+#[tokio::test]
+async fn in_a_public_repository_only_those_who_may_write_are_let_through() {
+    let (directory, gh) = fake_gh(&format!("{PERMISSIONS}\n{BY_QUERY}"), &public("ADMIN"));
+    let conversation = gh.conversation(&pull(1), 0).await.unwrap();
+    let found: Vec<_> = conversation.remarks.iter().map(|one| (one.id, one.standing)).collect();
+    let outsider = Some(Standing::Outsider);
+    assert_eq!(found, [(1, None), (2, outsider), (3, None), (4, outsider), (5, outsider), (6, outsider)]);
+    let asked = calls(&directory).iter().filter(|call| call.contains("/permission")).count();
+    assert_eq!(asked, 4, "everybody once, and no bot");
+}
+
+#[tokio::test]
+async fn without_the_right_to_ask_nobody_is_let_through() {
+    let (directory, gh) = fake_gh(BY_QUERY, &public("READ"));
+    let conversation = gh.conversation(&pull(1), 0).await.unwrap();
+    for remark in conversation.remarks {
+        let expected = (!remark.author.ends_with("[bot]")).then_some(Standing::Unknown);
+        assert_eq!(remark.standing, expected, "{}", remark.author);
+    }
+    assert!(calls(&directory).iter().all(|call| !call.contains("/permission")));
+}
+
+#[tokio::test]
+async fn a_failed_check_fails_the_whole_reading() {
+    let failing = "case \"$*\" in *permission) echo 'gh: Server Error (HTTP 502)' >&2; exit 1 ;; esac";
+    let (_directory, gh) = fake_gh(&format!("{failing}\n{BY_QUERY}"), &public("ADMIN"));
+    assert!(gh.conversation(&pull(1), 0).await.is_err());
+    let mut without = public("ADMIN");
+    without[0].1["data"]["repository"]["isPrivate"] = Value::Null;
+    let (_directory, gh) = fake_gh(&format!("{PERMISSIONS}\n{BY_QUERY}"), &without);
+    assert!(gh.conversation(&pull(1), 0).await.is_err());
+}
+
+#[test]
+fn an_ai_reviewer_is_read_whatever_its_account_may_do() {
+    let config = Config { ai_reviewers: vec!["ai-reviewer".into()], ..crate::config::tests::config() };
+    let from =
+        |author: &str| Remark { standing: Some(Standing::Outsider), ..remark(Written::Comment, 1, author, "Nit") };
+    let conversation = Conversation {
+        subject: pull(1),
+        title: "Add cart".into(),
+        viewer: "owner".into(),
+        remarks: vec![from("ai-reviewer"), from("stranger")],
+    };
+    let standings: Vec<_> = events(&conversation, &config).iter().map(|event| event.standing).collect();
+    assert_eq!(standings, [None, Some(Standing::Outsider)]);
 }
 
 /// HANABOTTI_TEST_PULL=owner/name#1 cargo test --lib reads_real_comments -- --ignored --nocapture

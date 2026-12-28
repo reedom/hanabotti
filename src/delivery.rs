@@ -12,6 +12,7 @@ use crate::pause;
 use crate::questions::{
     self, Choice, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, Prompt, QuestionKind, Refused, from_word, word,
 };
+use crate::routing;
 use crate::without_ci::Permission;
 
 /// GitHub may show a merge a moment after it said so.
@@ -867,6 +868,10 @@ impl Ledger {
     ) -> Result<Option<String>> {
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !pause::allows(&transaction, round)? {
+            return Ok(None);
+        }
+        // Who wrote a comment is known in a moment, and it may be somebody who has a say.
+        if routing::has_unchecked(&transaction, pull)? {
             return Ok(None);
         }
         let Some(plan) = plan(&transaction, pull)? else { return Ok(None) };

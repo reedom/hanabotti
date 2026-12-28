@@ -31,7 +31,8 @@ fn subject_answer(fields: Value) -> Value {
     let mut node = json!({ "__typename": "PullRequest", "title": "Add cart" });
     node.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     json!({ "data": { "viewer": { "login": "owner" },
-        "repository": { "nameWithOwner": "acme/app", "issueOrPullRequest": node } } })
+        "repository": { "nameWithOwner": "acme/app", "isPrivate": true, "viewerPermission": "WRITE",
+            "issueOrPullRequest": node } } })
 }
 
 fn said(body: &str) -> Value {
@@ -227,6 +228,7 @@ async fn only_a_whole_answer_ends_a_review_request() {
         target: String::new(),
         occurred_at: now(),
         unclassified: false,
+        standing: None,
     };
     machine.store.lock().unwrap().apply(&Action::Record(from_slack), now()).unwrap();
 

@@ -171,6 +171,7 @@ impl Github {
             body: body.into(),
             url: format!("https://github.com/{}/pull/{}#pullrequestreview-{id}", pull.repo, pull.number),
             at_ms: now,
+            standing: None,
         };
         remarks.push((pull.clone(), remark));
         let decision = if verdict == Verdict::Approved { "APPROVED" } else { "CHANGES_REQUESTED" };

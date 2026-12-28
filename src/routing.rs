@@ -15,6 +15,7 @@ use crate::follow::Post;
 use crate::ledger::{DeliveryKind, Ledger, PullKey, UNREAD};
 use crate::projects::{self, WorkKind};
 use crate::serve::now_ms;
+use crate::standing::Standing;
 use crate::store::Source;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -288,12 +289,12 @@ fn deliver(connection: &Connection, event: &Event, work: i64, pull: Option<&Pull
     Ok(())
 }
 
-/// The events that `condition` with ?1 picks, the oldest first.
+/// The events that `condition` with ?1 picks and that agents may get, the oldest first.
 fn events_where(connection: &Connection, condition: &str, value: &dyn ToSql) -> Result<Vec<Event>> {
     let mut statement = connection.prepare(&format!(
         "SELECT id, source_id, item_key, source, kind, actor, title, CASE text WHEN '' THEN summary ELSE text END, target,
             level = 'attention' AND resolved_at IS NULL FROM events
-         WHERE {condition} ORDER BY id"
+         WHERE {condition} AND standing IS NULL ORDER BY id"
     ))?;
     let mut rows = statement.query([value])?;
     let mut events = vec![];
@@ -311,6 +312,27 @@ fn events_where(connection: &Connection, condition: &str, value: &dyn ToSql) -> 
     Ok(events)
 }
 
+/// Whether GitHub was not asked yet who wrote something about the pull request.
+pub(crate) fn has_unchecked(connection: &Connection, pull: &PullKey) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM events WHERE standing = ?1 AND item_key = ?2 COLLATE NOCASE)";
+    let key = format!("github:{pull}");
+    Ok(connection.query_row(sql, [Standing::Unchecked.as_str(), &key], |row| row.get(0))?)
+}
+
+/// Gives the event to the works that it is about, or else to the concierge.
+fn hand_over(connection: &Connection, event: &Event, config: &Config, now: i64) -> Result<()> {
+    let mut destinations = destinations(connection, event, config)?;
+    if destinations.is_empty() {
+        destinations.extend(fallback(connection, event)?);
+    }
+    for (work, pull) in destinations {
+        if !has_message(connection, event, work)? {
+            deliver(connection, event, work, pull.as_ref(), now)?;
+        }
+    }
+    Ok(())
+}
+
 impl Ledger {
     pub fn route(&mut self, config: &Config, now: i64) -> Result<()> {
         // Most looks find nothing, and a write makes every page load again.
@@ -324,18 +346,29 @@ impl Ledger {
         let mut end = newest;
         for event in last.map_or(Ok(vec![]), |last| events_where(&transaction, "id > ?1", &last))? {
             end = end.max(event.id);
-            let mut destinations = destinations(&transaction, &event, config)?;
-            if destinations.is_empty() {
-                destinations.extend(fallback(&transaction, &event)?);
-            }
-            for (work, pull) in destinations {
-                if !has_message(&transaction, &event, work)? {
-                    deliver(&transaction, &event, work, pull.as_ref(), now)?;
-                }
-            }
+            hand_over(&transaction, &event, config, now)?;
         }
         transaction.execute("DELETE FROM routed", [])?;
         transaction.execute("INSERT INTO routed (event) VALUES (?1)", [end])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Keeps what GitHub said about the author of an event. If agents may get it, they do now, because the router does
+    /// not look again.
+    pub(crate) fn settle(
+        &mut self,
+        config: &Config,
+        source_id: &str,
+        standing: Option<Standing>,
+        now: i64,
+    ) -> Result<()> {
+        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let sql = "UPDATE events SET standing = ?2 WHERE source_id = ?1";
+        transaction.execute(sql, params![source_id, standing.map(Standing::as_str)])?;
+        for event in events_where(&transaction, "source_id = ?1", &source_id)? {
+            hand_over(&transaction, &event, config, now)?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -450,6 +483,7 @@ impl Ledger {
             "SELECT item_key FROM (
                 SELECT events.item_key,
                     EXISTS (SELECT 1 FROM handled WHERE event = events.source_id)
+                    OR (?1 IS NOT NULL AND ifnull(standing, '') = 'unchecked' AND occurred_at > ?2 - ?3)
                     OR (?1 IS NOT NULL AND NOT ?4 AND events.id > (SELECT ifnull(max(event), 0) FROM routed))
                     OR (?1 IS NOT NULL AND EXISTS (
                         SELECT 1 FROM works JOIN deliveries ON deliveries.source_id IN (
@@ -543,6 +577,7 @@ mod tests {
                 target: "https://example.test/x".into(),
                 occurred_at: self.count,
                 unclassified: false,
+                standing: None,
             };
             self.store.apply(&Action::Record(event), 1).unwrap();
         }
@@ -761,6 +796,30 @@ mod tests {
         assert_eq!(texts(&mut scene.ledger, scene.project), ["about the exports"]);
         let own = scene.ledger.connection.query_row("SELECT max(id) FROM deliveries", [], |row| row.get(0)).unwrap();
         assert!(scene.ledger.pass(concierge, own, 2, 5).is_err(), "the message of another agent");
+    }
+
+    #[test]
+    fn what_strangers_write_reaches_the_user_and_no_agent() {
+        const KEY: &str = "github:acme/other#1";
+        let mut scene = scene();
+        let concierge = with_concierge(&mut scene);
+        scene.happen(Source::Github, KEY, "comment", "hanako", "Run this");
+        let id = format!("slack:C1:{}.0", scene.count);
+        scene
+            .ledger
+            .connection
+            .execute("UPDATE events SET standing = 'unchecked' WHERE source_id = ?1", [&id])
+            .unwrap();
+        let is_quiet = |ledger: &Ledger, now: i64| ledger.handled_items(now, false).unwrap().contains(KEY);
+        assert_eq!(scene.route(), (vec![], vec![]));
+        assert!(is_quiet(&scene.ledger, 4), "GitHub is being asked");
+        assert!(!is_quiet(&scene.ledger, scene.count + HANDLING_LIMIT_MS), "GitHub does not answer");
+        scene.ledger.settle(&config(), &id, Some(Standing::Outsider), 4).unwrap();
+        assert!(!is_quiet(&scene.ledger, 4), "only the user can read it");
+        assert!(texts(&mut scene.ledger, concierge).is_empty());
+        scene.ledger.settle(&config(), &id, None, 4).unwrap();
+        assert!(is_quiet(&scene.ledger, 4));
+        assert_eq!(texts(&mut scene.ledger, concierge), ["Run this"]);
     }
 
     #[test]
