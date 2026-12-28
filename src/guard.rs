@@ -24,6 +24,10 @@ const NO_OUTSIDE_WRITE: &str = "hanabotti のエージェントは、GitHub、Sl
     状態の変更だけを使う。題や説明など、ほかの項目を一緒に渡すと止まる。別の方法を探さず、必要な操作を\
     「hanabotti ask」で聞く。ほかの MCP を使えるかは、ブラウザの一部の決まりを除いて、Claude の許可で決まる。";
 
+const NO_OUTSIDE_WRITE_FOR_CONCIERGE: &str = "総合コンシェルジュは、GitHub、Slack、Linear の MCP では、読み取りだけを使う。\
+    オーナーが変えると決めた Linear のチケットの状態は「hanabotti ticket state 番号 '<状態の名前>'」で変える。\
+    別の方法を探さず、ほかの必要な操作を「hanabotti ask」で聞く。";
+
 const NO_BROWSER: &str = "hanabotti のエージェントがブラウザを使えるのは、環境の画面の確認だけ。GitHub、Slack、Linear、\
     手元のファイル、hanabotti の画面は開かない。入力する文に GitHub、Slack、Linear のアドレスがあるときも止まる。\
     Claude in Chrome で使えるのは、タブを開く、閉じる、ページへの移動、クリックと入力、画面、コンソール、通信の読み取り、\
@@ -224,7 +228,11 @@ pub fn refusal(tool: &str, input: &Value, mcp_server: &Value, agent: &Agent) -> 
         let is_allowed = !SERVICE_NAMES.iter().any(|service| tool.is_of(service))
             || starts_with_reading(tool.plain_operation())
             || (agent.trial.is_none() && agent.role == Role::Agent && is_ticket_change(&tool, input));
-        let reason = if agent.trial.is_some() { NO_WRITE_IN_TRIAL } else { NO_OUTSIDE_WRITE };
+        let reason = match agent.role {
+            _ if agent.trial.is_some() => NO_WRITE_IN_TRIAL,
+            Role::Concierge => NO_OUTSIDE_WRITE_FOR_CONCIERGE,
+            Role::Agent => NO_OUTSIDE_WRITE,
+        };
         return (!is_allowed).then_some(reason);
     }
     if tool != "Bash" {
@@ -801,6 +809,9 @@ mod tests {
         super::refusal(tool, input, &Value::Null, &usual(role))
     }
 
+    /// For an agent and for the concierge.
+    const REFUSALS: [Option<&str>; 2] = [Some(NO_OUTSIDE_WRITE), Some(NO_OUTSIDE_WRITE_FOR_CONCIERGE)];
+
     fn refusal_from(server: &Value, tool: &str, input: &Value) -> [Option<&'static str>; 2] {
         [Role::Agent, Role::Concierge].map(|role| super::refusal(tool, input, server, &usual(role)))
     }
@@ -945,7 +956,7 @@ mod tests {
             (json!({ "source": "plugin:slack" }), "mcp__0c4f__read_thread", "mcp__0c4f__send_message"),
         ] {
             assert_eq!(refusal_from(&server, reading, &json!({})), [None; 2], "{reading} {server}");
-            assert_eq!(refusal_from(&server, writing, &json!({})), [Some(NO_OUTSIDE_WRITE); 2], "{writing} {server}");
+            assert_eq!(refusal_from(&server, writing, &json!({})), REFUSALS, "{writing} {server}");
         }
     }
 
@@ -970,9 +981,9 @@ mod tests {
         let linear = json!({ "name": "claude.ai Linear", "source": "user" });
         let change = json!({ "id": "DEMO-1", "assignee": "me" });
         for (server, tool) in [(&linear, "mcp__0c4f__save_issue"), (&Value::Null, "mcp__0c4f__linear_save_issue")] {
-            assert_eq!(refusal_from(server, tool, &change), [None, Some(NO_OUTSIDE_WRITE)], "{tool}");
+            assert_eq!(refusal_from(server, tool, &change), [None, REFUSALS[1]], "{tool}");
             for input in [json!({ "assignee": "me" }), json!({ "id": "DEMO-1", "title": "New" })] {
-                assert_eq!(refusal_from(server, tool, &input), [Some(NO_OUTSIDE_WRITE); 2], "{tool} {input}");
+                assert_eq!(refusal_from(server, tool, &input), REFUSALS, "{tool} {input}");
             }
         }
         // The agent writes the input itself.
@@ -1227,7 +1238,8 @@ mod tests {
         ] {
             assert!(!changes(tool, input.clone()), "{tool}");
         }
-        assert!(refusal(SAVE, &input, Role::Concierge).is_some(), "it has no tickets of its own");
+        let refused = refusal(SAVE, &input, Role::Concierge).expect("it has no tickets of its own");
+        assert!(refused.contains("hanabotti ticket state") && !refused.contains("project ticket"), "{refused}");
     }
 
     /// Agents look at the environments with a browser.

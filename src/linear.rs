@@ -50,6 +50,8 @@ const ISSUE: &str =
     "query($id:String!){issue(id:$id){identifier title url project{id name} team{id key states{nodes{id name}}}}}";
 const WORDS: &str = "query($id:String!){issue(id:$id){identifier title description}}";
 const ASSIGNEE: &str = "query($id:String!){viewer{id} issue(id:$id){identifier assignee{id}}}";
+const HOLDERS: &str = "query($id:String!){viewer{id} issue(id:$id){identifier parent{identifier} assignee{id} creator{id} \
+    relations(first:100){nodes{type}} team{states{nodes{name type}}}}}";
 const COMMENT: &str = "query($hash:String){comment(hash:$hash){id body issue{identifier} parent{id} \
     user{displayName} botActor{name} externalUser{displayName}}}";
 const TEAMS: &str = "query($key:String!){teams(filter:{key:{eq:$key}}){nodes{id}}}";
@@ -200,7 +202,53 @@ fn insert(connection: &Connection, ticket: &Ticket) -> Result<()> {
     Ok(())
 }
 
+/// What decides whether the concierge may change the state of a ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holders {
+    /// Assigned to the user, or to nobody and written by the user.
+    pub is_of_user: bool,
+    pub parent: Option<String>,
+    /// Whether it is marked as a duplicate of another ticket.
+    pub has_original: bool,
+    /// The states that Linear keeps for duplicates.
+    pub duplicate_states: Vec<String>,
+}
+
 impl Ledger {
+    /// The concierge has no tickets of its own. It may change those of the user that no work takes care of.
+    pub fn require_unattended(&self, ticket: &str, state: &str, holders: &Holders) -> Result<()> {
+        // An agent may write to the tickets of its work and to those below. A project stands for its build.
+        let sql = "SELECT DISTINCT home.id, home.name FROM works
+                   JOIN works AS home ON home.id = ifnull(works.project, works.id)
+                   WHERE works.closed_at IS NULL AND works.removed_at IS NULL AND works.id IN (
+                       SELECT work FROM work_tickets WHERE key IN (?1, ?2) UNION SELECT work FROM pulls WHERE ticket = ?1)
+                   ORDER BY home.id";
+        let works: Vec<String> = self
+            .connection
+            .prepare(sql)?
+            .query_map(params![ticket, holders.parent], |row| {
+                Ok(format!("{} ({})", row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if !works.is_empty() {
+            bail!(
+                "{ticket} belongs to the work {}. Ask its agent to change the state, with \"hanabotti tell --to WORK\"",
+                works.join(", ")
+            );
+        }
+        if !holders.is_of_user {
+            bail!(
+                "{ticket} is neither assigned to the user, nor written by the user and assigned to nobody. Only the user changes it, in Linear"
+            );
+        }
+        if holders.duplicate_states.iter().any(|name| name == state) && !holders.has_original {
+            bail!(
+                "Linear takes the state {state} only for a ticket that is marked as a duplicate of another one, and sets it by itself then. Tell the user to mark {ticket} in Linear, or use a state for canceled tickets if the user agrees"
+            );
+        }
+        Ok(())
+    }
+
     /// Whether an agent may write to the ticket: one that the work or its project names, and those below.
     pub fn may_change_ticket(&self, work: i64, ticket: &str) -> Result<bool> {
         // A build works on the tickets of its project.
@@ -749,6 +797,27 @@ impl Linear {
         Ok(data["issue"]["assignee"]["id"] == me)
     }
 
+    /// Who has the ticket, for an agent without tickets of its own. Compares the IDs, and fails when Linear does not
+    /// tell all of it.
+    pub async fn holders(&self, key: &str) -> Result<Holders> {
+        let data = self.call(HOLDERS, json!({ "id": key })).await?;
+        let me = data["viewer"]["id"].as_str().filter(|id| !id.is_empty()).context("Linear did not say who I am")?;
+        let issue = &data["issue"];
+        if issue["identifier"] != key {
+            bail!("Linear has no ticket {key}");
+        }
+        let assignee = issue.get("assignee").context("Linear did not say who has the ticket")?;
+        let is_of_user = if assignee.is_null() { issue["creator"]["id"] == me } else { assignee["id"] == me };
+        let nodes = |list: &Value| list["nodes"].as_array().cloned().context("Linear did not tell all of the ticket");
+        let duplicates = nodes(&issue["team"]["states"])?.into_iter().filter(|state| state["type"] == "duplicate");
+        Ok(Holders {
+            is_of_user,
+            parent: issue["parent"]["identifier"].as_str().map(str::to_string),
+            has_original: nodes(&issue["relations"])?.iter().any(|relation| relation["type"] == "duplicate"),
+            duplicate_states: duplicates.filter_map(|state| state["name"].as_str().map(str::to_string)).collect(),
+        })
+    }
+
     pub async fn words(&self, key: &str) -> Result<Words> {
         let issue = self.call(WORDS, json!({ "id": key })).await?["issue"].take();
         if issue["identifier"].as_str().is_none() || issue["title"].as_str().is_none() {
@@ -1051,6 +1120,71 @@ mod tests {
             assert_eq!(linear.is_assigned_to_me("DEMO-1").await.ok(), expected, "{answer}");
             let obstacle = crate::unapproved::obstacle_in_linear(&linear, "DEMO-1").await;
             assert_eq!(obstacle.is_none(), expected == Some(true), "{obstacle:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_concierge_changes_only_tickets_of_the_user_that_nobody_takes_care_of() {
+        let (_directory, mut ledger) = ledger();
+        ledger.add_project("Exports", "Goal", &["DEMO-2".into()], Author::User, 1).unwrap();
+        let ended = ledger.add_project("Ended", "Goal", &["DEMO-3".into()], Author::User, 1).unwrap();
+        ledger.connection.execute("UPDATE works SET closed_at = 2 WHERE id = ?1", [ended]).unwrap();
+        let states = json!({ "nodes": [{ "name": "Done", "type": "completed" }, { "name": "Canceled", "type": "canceled" },
+            { "name": "Duplicate", "type": "duplicate" }] });
+        let me = json!({ "id": "u1" });
+        let other = json!({ "id": "u2" });
+        let ticket = |key: &str, assignee: &Value, creator: &Value| {
+            json!({ "identifier": key, "parent": null, "assignee": assignee, "creator": creator,
+                "relations": { "nodes": [{ "type": "related" }] }, "team": { "states": states } })
+        };
+        let own = |key: &str| ticket(key, &me, &other);
+        let with = |mut ticket: Value, field: &str, value: Value| {
+            ticket[field] = value;
+            ticket
+        };
+        let mut silent = own("DEMO-1");
+        silent.as_object_mut().unwrap().remove("assignee");
+        for (key, issue, state, refusal) in [
+            ("DEMO-1", own("DEMO-1"), "Done", None),
+            ("DEMO-1", own("DEMO-1"), "Canceled", None),
+            ("DEMO-1", ticket("DEMO-1", &Value::Null, &me), "Done", None),
+            ("DEMO-1", ticket("DEMO-1", &other, &me), "Done", Some("neither assigned")),
+            ("DEMO-1", ticket("DEMO-1", &Value::Null, &other), "Done", Some("neither assigned")),
+            // An app wrote it.
+            ("DEMO-1", ticket("DEMO-1", &Value::Null, &Value::Null), "Done", Some("neither assigned")),
+            ("DEMO-1", silent, "Done", Some("did not say who has")),
+            ("DEMO-1", with(own("DEMO-1"), "relations", Value::Null), "Done", Some("did not tell all")),
+            ("DEMO-1", own("DEMO-9"), "Done", Some("no ticket")),
+            ("DEMO-2", own("DEMO-2"), "Done", Some("the work 1 (Exports)")),
+            ("DEMO-1", with(own("DEMO-1"), "parent", json!({ "identifier": "DEMO-2" })), "Done", Some("(Exports)")),
+            ("DEMO-3", own("DEMO-3"), "Done", None),
+            ("DEMO-1", own("DEMO-1"), "Duplicate", Some("marked as a duplicate")),
+            (
+                "DEMO-1",
+                with(own("DEMO-1"), "relations", json!({ "nodes": [{ "type": "duplicate" }] })),
+                "Duplicate",
+                None,
+            ),
+        ] {
+            let answer = json!({ "data": { "viewer": me, "issue": issue } });
+            let (linear, _) = linear(vec![("viewer", answer)]).await;
+            let checked = match linear.holders(key).await {
+                Ok(holders) => ledger.require_unattended(key, state, &holders),
+                Err(error) => Err(error),
+            };
+            match refusal {
+                None => checked.unwrap(),
+                Some(part) => {
+                    let error = checked.unwrap_err().to_string();
+                    assert!(error.contains(part) && !error.contains("project ticket"), "{error}");
+                }
+            }
+        }
+        for answer in [
+            json!({ "data": { "viewer": null, "issue": own("DEMO-1") } }),
+            json!({ "errors": [{ "message": "down" }] }),
+        ] {
+            assert!(linear(vec![("viewer", answer)]).await.0.holders("DEMO-1").await.is_err());
         }
     }
 

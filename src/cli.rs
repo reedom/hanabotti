@@ -1798,8 +1798,15 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             json!({ "ok": true })
         }
         Command::SetTicketState { ticket, state } => {
-            ledger.require_ticket(own_work(&ledger, None)?, &ticket)?;
-            ledger.save_ticket(&linear::connect().await?.set_state(&ticket, &state).await?)?;
+            let is_concierge = ledger.is_concierge(session()?)?;
+            if !is_concierge {
+                ledger.require_ticket(own_work(&ledger, None)?, &ticket)?;
+            }
+            let linear = linear::connect().await?;
+            if is_concierge {
+                ledger.require_unattended(&ticket, &state, &linear.holders(&ticket).await?)?;
+            }
+            ledger.save_ticket(&linear.set_state(&ticket, &state).await?)?;
             json!({ "ok": true })
         }
         Command::Say { instruction } => {
