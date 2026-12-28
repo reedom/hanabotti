@@ -13,7 +13,7 @@ const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `ä½œæ
 
 const pull = (number: number, more: Partial<PullCard> = {}): PullCard => ({
   repo: "a/b", number, ticket: null, title: `PR ${number}`, state: "open", checks: [{ name: "test", state: "running", url: "" }], is_conflicting: false, review: null, doing: "", doing_at: null,
-  needs_user: false, reach: "qa", last: "qa", last_reason: null, done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: 0, head: null, ...more,
+  needs_user: false, reach: "qa", last: "qa", last_reason: null, allowed_paths: [], done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: 0, head: null, ...more,
 });
 const passed = [{ name: "test", state: "passed" as const, url: "" }];
 const over: Partial<PullCard> = { state: "merged", checks: passed, done: "qa", left: [] };

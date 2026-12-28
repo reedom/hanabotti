@@ -68,7 +68,7 @@ const ticket = (key: string, state: string, state_type: string, state_progress =
 
 const pull = (number: number, ticket: string | null): PullCard => ({
   repo: "acme/app", number, ticket, title: "", state: "open", checks: [], is_conflicting: false, review: null, doing: "", doing_at: null, needs_user: false,
-  reach: "qa", last: "qa", last_reason: null, done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: NOW, left: null, ended_at: null, added: 0, head: null,
+  reach: "qa", last: "qa", last_reason: null, allowed_paths: [], done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: NOW, left: null, ended_at: null, added: 0, head: null,
 });
 
 describe("チケットの行", () => {

@@ -89,7 +89,7 @@ export function PullRow({
         )}
         {!isEnded && <ReachPicker pull={pull} onError={onError} />}
         {end?.note && <p className="muted">{end.note}</p>}
-        {!isEnded && <RangeLimit pull={pull} />}
+        {!isEnded && <RangeLimit pull={pull} onError={onError} />}
         {isOpen && !isEnded && pull.after.length > 0 && <p className="muted">先に {pull.after.join("、")} をマージする</p>}
         {note && !isEnded && <p className="muted">{note}</p>}
         {pull.wake_at !== null && <p className="muted">{pull.state === "merged" ? "環境への反映待ち。" : ""}エージェントが {clock(pull.wake_at)} にもう一度見る</p>}

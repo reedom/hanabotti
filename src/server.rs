@@ -809,6 +809,17 @@ struct ReachRequest {
     build: Option<BuildReach>,
     #[serde(default)]
     task: Option<TaskReach>,
+    #[serde(default)]
+    outside: Option<Outside>,
+}
+
+/// Whether one pull request may go on although it changes files outside of `safe_paths`.
+#[derive(Deserialize)]
+struct Outside {
+    #[serde(flatten)]
+    pull: PullKey,
+    /// The files that the user saw. Null takes it back.
+    paths: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -856,6 +867,11 @@ async fn change_reach(
     }
     if let Some(task) = request.task {
         ledger.set_task_reach(task.id, task.reach)??;
+    }
+    match request.outside {
+        Some(Outside { pull, paths: Some(paths) }) => ledger.allow_outside(&pull, &paths, now_ms())??,
+        Some(Outside { pull, paths: None }) => ledger.forbid_outside(&pull, now_ms())??,
+        None => {}
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1315,6 +1331,7 @@ mod tests {
     use crate::changes::NewExplanation;
     use crate::claude::Surroundings;
     use crate::delivery::NewPull;
+    use crate::last_step::{LastReason, LastStep};
     use crate::questions::{Author, BuildPlan, Depth, NewQuestion, about_lesson};
     use crate::replies::NewReply;
     use crate::rex::Rex;
@@ -2010,7 +2027,7 @@ mod tests {
     /// Two pull requests. The second one ends with the merge.
     fn add_pulls(fixture: &Fixture) {
         let new = |number| NewPull::new(PullKey { repo: "acme/app".into(), number }, None);
-        let short = NewPull { last: crate::last_step::LastStep::of_repository(Step::Merge), ..new(2) };
+        let short = NewPull { last: LastStep::of_repository(Step::Merge), ..new(2) };
         fixture.state.ledger.lock().unwrap().register("Label", &[new(1), short], 1).unwrap();
     }
 
@@ -2038,6 +2055,32 @@ mod tests {
         assert_eq!(status(send(&fixture, "/api/reach", &reach("merge"))).await, 403);
         assert_eq!(status(send(&fixture, "/api/reach", &reach("merge")).header(app_key::HEADER, KEY_HASH)).await, 403);
         assert_eq!(reaches(&fixture.list("/api/board").await), ["pull", "pull"]);
+    }
+
+    #[tokio::test]
+    async fn only_the_app_allows_files_outside_of_the_folders() {
+        let fixture = Fixture::new().await;
+        add_pulls(&fixture);
+        std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
+        let reason = LastReason::Outside { paths: vec!["a".into(), "b".into()], added: vec![], beyond: Step::Merge };
+        let pull = PullKey { repo: "acme/app".into(), number: 1 };
+        fixture.state.ledger.lock().unwrap().set_last(&pull, &LastStep::at_the_pull(reason)).unwrap();
+        let body = |paths: Value| json!({"pulls": [], "outside": {"repo": "acme/app", "number": 1, "paths": paths}});
+        let post = |paths: Value| send(&fixture, "/api/reach", &body(paths));
+        let shown = async || {
+            let pull = fixture.list("/api/board").await["works"][0]["pulls"][0].take();
+            (pull["last"].clone(), pull["reach"].clone(), pull["allowed_paths"].clone())
+        };
+        let before = (json!("pull"), json!("pull"), json!([]));
+        assert_eq!(status(post(json!(["a", "b"]))).await, 403);
+        assert_eq!(status(post(json!(["a", "b"])).header(app_key::HEADER, KEY_HASH)).await, 403);
+        assert_eq!(status(post(json!(["a"])).header(app_key::HEADER, KEY)).await, 422);
+        assert_eq!(shown().await, before);
+        assert_eq!(status(post(json!(["a", "b"])).header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(shown().await, (json!("merge"), json!("pull"), json!(["a", "b"])));
+        assert_eq!(status(post(Value::Null)).await, 403);
+        assert_eq!(status(post(Value::Null).header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(shown().await, before);
     }
 
     #[tokio::test]

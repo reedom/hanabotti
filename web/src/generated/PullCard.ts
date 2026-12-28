@@ -24,7 +24,11 @@ last: Step,
 /**
  * Why there is no step after it. None when there is every step, or until the next look at GitHub.
  */
-last_reason: LastReason | null, done: Step, results: Array<StepResult>, 
+last_reason: LastReason | null, 
+/**
+ * The files outside of `safe_paths` that the user allowed for this one.
+ */
+allowed_paths: Array<string>, done: Step, results: Array<StepResult>, 
 /**
  * Why it does not merge, as of the last look at GitHub.
  */

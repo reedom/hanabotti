@@ -1,14 +1,14 @@
 import { expect, test } from "vitest";
 import type { PullCard } from "./generated/PullCard";
 import type { StepResult } from "./generated/StepResult";
-import { canReturn, chosenRangeOf, endedAt, type GroupKind, groupsOf, heldByLimit, isDoubtful, isFound, limitOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf } from "./pullRows";
+import { canReturn, chosenRangeOf, endedAt, type GroupKind, groupsOf, heldByLimit, isAllowed, isDoubtful, isFound, limitOf, marksOf, nearest, notesOf, outsideOf, ownRangeOf, troublesOf } from "./pullRows";
 
 const NOW = new Date(2026, 11, 26, 12, 0).getTime();
 const HOUR = 3_600_000;
 
 const pull = (number: number, changes: Partial<PullCard> = {}): PullCard => ({
   repo: "acme/app", number, ticket: null, title: `feat: list ${number}`, state: "open", checks: [], is_conflicting: false, review: null,
-  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", last_reason: null, done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work",
+  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", last_reason: null, allowed_paths: [], done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work",
   after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: number, head: null, ...changes,
 });
 const result = (changes: Partial<StepResult> = {}): StepResult => ({ step: "dev", is_ok: true, is_checked: true, text: "", unchecked: null, at: NOW, ...changes });
@@ -88,9 +88,9 @@ test("a pull request that did not follow the rest is not shown as the same", () 
 
 test("a limit says what caused it and what helps", () => {
   const why = (changes: Partial<PullCard>) => limitOf(pull(1, { reach: "pull", last: "pull", ...changes }));
-  const outside = why({ last_reason: { kind: "outside", paths: ["deploy/prd.yaml", "a", "b"], count: 5 } });
-  expect(outside).toMatchObject({ why: "自動でマージしてよいフォルダの外を変えているので、PR 作成までで止まる", paths: ["deploy/prd.yaml", "a", "b"], more: 2 });
-  expect(outside?.next).toBe('進めるには、GitHub で自分でマージするか、設定ファイルの [repositories."acme/app"] にある safe_paths にフォルダを足して、サービスを起動し直す');
+  const outside = why({ last_reason: { kind: "outside", paths: ["deploy/prd.yaml", "a"], added: [], beyond: "qa" } });
+  expect(outside).toMatchObject({ why: "自動でマージしてよいフォルダの外を変えているので、PR 作成までで止まる", paths: ["deploy/prd.yaml", "a"] });
+  expect(outside?.next).toBe('進めるには、アプリの画面でこの PR だけ進められるようにするか、GitHub で自分でマージするか、設定ファイルの [repositories."acme/app"] にある safe_paths にフォルダを足して、サービスを起動し直す');
   const settings = why({ last: "merge", last_reason: { kind: "settings" } });
   expect(settings?.why).toBe("このリポジトリは、設定でマージまでと決めてある");
   // It merges by itself.
@@ -99,6 +99,20 @@ test("a limit says what caused it and what helps", () => {
   const unread = why({ last_reason: { kind: "unread" } });
   expect(`${unread?.why}${unread?.next}`).not.toContain("設定");
   expect(why({})?.next).toBeNull();
+});
+
+test("files outside of the folders can be allowed, and those that come later show on their own", () => {
+  const reason = (paths: string[], added: string[]) => ({ last: "pull", reach: "pull", last_reason: { kind: "outside", paths, added, beyond: "qa" } }) as const;
+  const stopped = pull(1, reason(["a"], []));
+  expect([outsideOf(stopped)?.paths, isAllowed(stopped)]).toEqual([["a"], false]);
+  const allowed = pull(1, { allowed_paths: ["a"] });
+  expect([outsideOf(allowed), isAllowed(allowed)]).toEqual([null, true]);
+  const grown = pull(1, { ...reason(["a", "b"], ["b"]), allowed_paths: ["a"] });
+  expect([outsideOf(grown)?.paths, isAllowed(grown)]).toEqual([["a", "b"], false]);
+  expect(limitOf(grown)).toMatchObject({ paths: ["b"], why: expect.stringContaining("増えた") });
+  // Nobody knows its files.
+  expect(outsideOf(pull(1, { last: "pull", last_reason: { kind: "unread" } }))).toBeNull();
+  expect(isAllowed(pull(1, { allowed_paths: ["a"], state: "merged" }))).toBe(false);
 });
 
 test("nothing is said without a limit, or once it is too late", () => {
