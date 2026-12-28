@@ -1,16 +1,11 @@
-//! What a pull request changes: the facts from GitHub, and what its agent says about them. Neither decides a merge.
-use std::collections::VecDeque;
-use std::sync::Mutex;
-use std::time::Duration;
-
-use anyhow::{Context, Result, bail};
+//! What the agent of a pull request says about it. It decides no merge. GitHub shows the changes themselves.
+use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::delivery::check_owner;
 use crate::documents::{self, DocumentRef, Media};
-use crate::github::Gh;
 use crate::ledger::{Ledger, PullKey};
 use crate::questions::word;
 
@@ -34,54 +29,12 @@ ALTER TABLE documents ADD COLUMN explains TEXT;
 #[cfg(test)]
 pub(crate) const UNDO: &str = "DROP TABLE explanations; ALTER TABLE documents DROP COLUMN explains;";
 
-/// GitHub lists no more files of one pull request.
-const MAX_FILES: usize = 3000;
-/// A longer text of one file would hold up the page.
-const MAX_PATCH: usize = 512 * 1024;
-const MAX_PATCHES: usize = 4 * 1024 * 1024;
-/// Pull requests whose changes stay in memory.
-const MAX_KEPT: usize = 12;
-/// The largest list has 30 pages.
-const FILES_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_POINTS: usize = 12;
 const MAX_WHAT: usize = 2_000;
 const MAX_WHY: usize = 500;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "snake_case")]
-pub enum FileState {
-    Added,
-    Removed,
-    Renamed,
-    Modified,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub struct FileChange {
-    pub path: String,
-    /// Where a renamed file was before.
-    pub previous: Option<String>,
-    pub state: FileState,
-    pub added: u32,
-    pub removed: u32,
-    /// None for a picture, and for a text that is too long to show.
-    pub patch: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-pub struct Changes {
-    pub head: String,
-    pub files: Vec<FileChange>,
-    /// There may be more files than GitHub lists.
-    pub is_cut: bool,
-}
-
 /// A place that the agent wants the user to look at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct Point {
     pub path: String,
@@ -90,12 +43,24 @@ pub struct Point {
     pub why: String,
 }
 
+/// A point with the way to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ShownPoint {
+    pub path: String,
+    pub line: Option<u32>,
+    pub why: String,
+    pub link: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Explanation {
     pub head: String,
+    /// Whether the last look at GitHub found another commit than `head`.
+    pub is_old: bool,
     pub what: String,
-    pub points: Vec<Point>,
+    pub points: Vec<ShownPoint>,
     pub before: Vec<DocumentRef>,
     pub after: Vec<DocumentRef>,
     #[cfg_attr(test, ts(type = "number"))]
@@ -115,93 +80,11 @@ pub struct NewExplanation {
     pub after: Vec<i64>,
 }
 
-fn file_change(file: &Value) -> Result<FileChange> {
-    let text = |name: &str| file[name].as_str().map(str::to_string);
-    let count = |name: &str| file[name].as_u64().and_then(|count| u32::try_from(count).ok()).unwrap_or(0);
-    Ok(FileChange {
-        path: text("filename").context("a file without a name")?,
-        previous: text("previous_filename"),
-        state: match file["status"].as_str() {
-            Some("added" | "copied") => FileState::Added,
-            Some("removed") => FileState::Removed,
-            Some("renamed") => FileState::Renamed,
-            _ => FileState::Modified,
-        },
-        added: count("additions"),
-        removed: count("deletions"),
-        patch: text("patch").filter(|patch| patch.len() <= MAX_PATCH),
-    })
-}
-
-/// Takes the pages that `gh api --paginate --slurp` returns.
-fn read(pages: &Value, head: &str) -> Result<Changes> {
-    let pages = pages.as_array().context("GitHub returned no list of files")?;
-    let files: Vec<&Value> = pages
-        .iter()
-        .map(|page| page.as_array().context("a page is no list of files"))
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect();
-    let mut left = MAX_PATCHES;
-    let mut changes = files.iter().map(|file| file_change(file)).collect::<Result<Vec<_>>>()?;
-    for change in &mut changes {
-        match change.patch.as_ref().map(String::len) {
-            Some(length) if length > left => change.patch = None,
-            Some(length) => left -= length,
-            None => {}
-        }
-    }
-    Ok(Changes { head: head.to_string(), is_cut: changes.len() >= MAX_FILES, files: changes })
-}
-
-async fn head_now(gh: &Gh, path: &str) -> Result<String> {
-    let head = String::from_utf8(gh.run(&["api", path, "--jq", ".head.sha"]).await?)?.trim().to_string();
-    if head.len() != 40 {
-        bail!("GitHub does not name the commit");
-    }
-    Ok(head)
-}
-
-/// Reads from GitHub only when the page asks, and not again for the same commit.
-#[derive(Default)]
-pub struct Reader {
-    /// None while filming.
-    pub gh: Option<Gh>,
-    kept: Mutex<VecDeque<(PullKey, Changes)>>,
-}
-
-impl Reader {
-    pub fn new(gh: Option<Gh>) -> Reader {
-        Reader { gh, kept: Mutex::default() }
-    }
-
-    pub fn keep(&self, pull: &PullKey, changes: Changes) {
-        let mut kept = self.kept.lock().expect("no panics while locked");
-        kept.retain(|(known, _)| known != pull);
-        kept.push_front((pull.clone(), changes));
-        kept.truncate(MAX_KEPT);
-    }
-
-    /// `head` is the commit that the last look at GitHub found.
-    pub async fn changes(&self, pull: &PullKey, head: &str) -> Result<Changes> {
-        let kept = self.kept.lock().expect("no panics while locked").iter().find(|(known, _)| known == pull).cloned();
-        if let Some((_, changes)) = kept.filter(|(_, changes)| changes.head == head) {
-            return Ok(changes);
-        }
-        let gh = self.gh.as_ref().context("nothing is read while filming")?;
-        let path = format!("repos/{}/pulls/{}", pull.repo, pull.number);
-        // The files do not say it: GitHub names the base for one that is gone.
-        let before = head_now(gh, &path).await?;
-        let files = format!("{path}/files?per_page=100");
-        let pages = gh.run_for(FILES_TIMEOUT, &["api", &files, "--paginate", "--slurp"]).await?;
-        if head_now(gh, &path).await? != before {
-            bail!("somebody has pushed in between");
-        }
-        let changes = read(&serde_json::from_slice(&pages)?, &before)?;
-        self.keep(pull, changes.clone());
-        Ok(changes)
-    }
+/// GitHub names a file on the page of the changes by the hash of its path, and a line after the change with R.
+fn link(pull: &PullKey, point: &Point) -> String {
+    let file: String = Sha256::digest(&point.path).iter().map(|byte| format!("{byte:02x}")).collect();
+    let line = point.line.map(|line| format!("R{line}")).unwrap_or_default();
+    format!("https://github.com/{}/pull/{}/files#diff-{file}{line}", pull.repo, pull.number)
 }
 
 fn check(new: &NewExplanation, head: &str) -> Result<()> {
@@ -242,6 +125,11 @@ fn take_pictures(connection: &Connection, session: i64, pull: &PullKey, pictures
     Ok(())
 }
 
+pub(crate) fn is_explained(connection: &Connection, pull: &PullKey) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM explanations WHERE repo = ?1 AND number = ?2)";
+    Ok(connection.query_row(sql, params![pull.repo, pull.number], |row| row.get(0))?)
+}
+
 impl Ledger {
     /// Takes the place of what the agent said before.
     pub fn explain_pull(
@@ -276,8 +164,10 @@ impl Ledger {
     }
 
     pub fn explanation(&self, pull: &PullKey) -> Result<Option<Explanation>> {
-        let sql =
-            "SELECT head, what, points, before_ids, after_ids, at FROM explanations WHERE repo = ?1 AND number = ?2";
+        let sql = "SELECT head, what, points, before_ids, after_ids, at,
+                          ifnull(head <> (SELECT status ->> '$.head' FROM pulls
+                              WHERE pulls.repo = explanations.repo AND pulls.number = explanations.number), 0)
+                   FROM explanations WHERE repo = ?1 AND number = ?2";
         let row = self.connection.query_row(sql, params![pull.repo, pull.number], |row| {
             Ok((
                 row.get(0)?,
@@ -286,25 +176,29 @@ impl Ledger {
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         });
-        let Some((head, what, points, before, after, at)) = row.optional()? else { return Ok(None) };
+        let Some((head, what, points, before, after, at, is_old)) = row.optional()? else { return Ok(None) };
         let pictures =
             |ids: String| documents::among(&self.connection, "id IN (SELECT value FROM json_each(?1))", [ids]);
         Ok(Some(Explanation {
             head,
+            is_old,
             what,
-            points: serde_json::from_str(&points)?,
+            points: serde_json::from_str::<Vec<Point>>(&points)?
+                .into_iter()
+                .map(|point| ShownPoint {
+                    link: link(pull, &point),
+                    path: point.path,
+                    line: point.line,
+                    why: point.why,
+                })
+                .collect(),
             before: pictures(before)?,
             after: pictures(after)?,
             at,
         }))
-    }
-
-    /// The commit of a registered pull request at the last look. The outer None is for any other pull request.
-    pub fn known_head(&self, pull: &PullKey) -> Result<Option<Option<String>>> {
-        let sql = "SELECT status ->> '$.head' FROM pulls WHERE repo = ?1 AND number = ?2";
-        Ok(self.connection.query_row(sql, params![pull.repo, pull.number], |row| row.get(0)).optional()?)
     }
 }
 
@@ -313,115 +207,25 @@ mod tests {
     use super::*;
     use crate::build::tests::{add, building};
     use crate::quotes::{self, Home, Place, Quote, tests::quote};
-    use serde_json::json;
-    use std::os::unix::fs::PermissionsExt;
 
     const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
-
-    fn file(name: &str, status: &str, more: Value) -> Value {
-        let mut file = json!({ "filename": name, "status": status, "additions": 1, "deletions": 0,
-        });
-        file.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        file
-    }
 
     fn pull() -> PullKey {
         "acme/app#1".parse().unwrap()
     }
 
+    /// The hashes are those that GitHub has on its own pages. The second file is from golang/go.
     #[test]
-    fn every_kind_of_change_is_read() {
-        let pages = json!([
-            [file("a.rs", "modified", json!({ "patch": "@@ -1 +1 @@\n-a\n+b" })), file("b.png", "added", json!({}))],
-            [file("new.rs", "renamed", json!({ "previous_filename": "old.rs" })), file("c.rs", "removed", json!({}))]
-        ]);
-        let changes = read(&pages, HEAD).unwrap();
-        assert_eq!((changes.head.as_str(), changes.is_cut), (HEAD, false));
-        let states: Vec<FileState> = changes.files.iter().map(|file| file.state).collect();
-        assert_eq!(states, [FileState::Modified, FileState::Added, FileState::Renamed, FileState::Removed]);
-        assert_eq!(changes.files[0].patch.as_deref(), Some("@@ -1 +1 @@\n-a\n+b"));
-        assert_eq!(changes.files[2].previous.as_deref(), Some("old.rs"));
-        assert_eq!(read(&json!([[]]), HEAD).unwrap(), Changes { head: HEAD.into(), files: vec![], is_cut: false });
-    }
-
-    #[test]
-    fn answers_that_do_not_fit_together_are_no_empty_change() {
-        for pages in [json!({ "message": "Not Found" }), json!([{}]), json!([[{ "status": "added" }]])] {
-            assert!(read(&pages, HEAD).is_err(), "{pages}");
-        }
-    }
-
-    #[test]
-    fn long_texts_are_left_out_and_their_files_stay() {
-        let long = |length: usize| file("a.rs", "modified", json!({ "patch": "x".repeat(length) }));
-        let changes = read(&json!([[long(MAX_PATCH + 1), long(MAX_PATCH)]]), HEAD).unwrap();
-        assert_eq!(changes.files.iter().map(|file| file.patch.is_some()).collect::<Vec<_>>(), [false, true]);
-        let many: Vec<Value> = (0..=MAX_PATCHES / MAX_PATCH).map(|_| long(MAX_PATCH)).collect();
-        let changes = read(&json!([many]), HEAD).unwrap();
-        assert_eq!(changes.files.iter().filter(|file| file.patch.is_none()).count(), 1);
-    }
-
-    /// Runs `head` to name the commit, and writes down what was asked. `$N` counts the calls.
-    fn reader(directory: &std::path::Path, head: &str) -> Reader {
-        let gh = directory.join("gh");
-        let answer = json!([[file("a.rs", "removed", json!({}))]]);
-        let calls = directory.join("calls");
-        let calls = calls.display();
-        let script = format!(
-            "#!/bin/sh\necho \"$@\" >> '{calls}'\nN=$(wc -l < '{calls}' | tr -d ' ')\n\
-             case \"$*\" in *--jq*) {head} ;; *) echo '{answer}' ;; esac\n"
-        );
-        std::fs::write(&gh, script).unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Reader::new(Some(Gh { path: gh, can_write: false }))
-    }
-
-    #[tokio::test]
-    async fn push_while_reading_is_no_mix_of_two_commits() {
-        let directory = tempfile::tempdir().unwrap();
-        let reader = reader(directory.path(), "printf '%040d' $N");
-        let refused = reader.changes(&pull(), HEAD).await.unwrap_err();
-        assert_eq!(refused.to_string(), "somebody has pushed in between");
-    }
-
-    /// HANABOTTI_TEST_PULL=owner/name#1 cargo test reads_real_changes -- --ignored --nocapture
-    #[tokio::test]
-    #[ignore = "reads GitHub"]
-    async fn reads_real_changes() {
-        let pull: PullKey = std::env::var("HANABOTTI_TEST_PULL").unwrap().parse().unwrap();
-        let reader = Reader::new(Some(Gh { path: "/opt/homebrew/bin/gh".into(), can_write: false }));
-        let begun = std::time::Instant::now();
-        let changes = reader.changes(&pull, "").await.unwrap();
-        let count = |state| changes.files.iter().filter(|file| file.state == state).count();
-        println!(
-            "{pull} {} in {:?}: added {} removed {} renamed {} modified {}, without text {}",
-            changes.head,
-            begun.elapsed(),
-            count(FileState::Added),
-            count(FileState::Removed),
-            count(FileState::Renamed),
-            count(FileState::Modified),
-            changes.files.iter().filter(|file| file.patch.is_none()).count()
-        );
-    }
-
-    #[tokio::test]
-    async fn same_commit_is_read_once() {
-        let directory = tempfile::tempdir().unwrap();
-        let calls = directory.path().join("calls");
-        let reader = reader(directory.path(), &format!("echo {HEAD}"));
-        for _ in 0..2 {
-            assert_eq!(reader.changes(&pull(), HEAD).await.unwrap().files.len(), 1);
-        }
-        assert_eq!(
-            std::fs::read_to_string(&calls).unwrap(),
-            "api repos/acme/app/pulls/1 --jq .head.sha\n\
-             api repos/acme/app/pulls/1/files?per_page=100 --paginate --slurp\n\
-             api repos/acme/app/pulls/1 --jq .head.sha\n"
-        );
-        reader.changes(&pull(), "newer").await.unwrap();
-        assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 6);
+    fn points_lead_to_the_line_on_github() {
+        let link = |path: &str, line| link(&pull(), &Point { path: path.into(), line, why: "x".into() });
+        let page = "https://github.com/acme/app/pull/1/files#diff-";
+        let known = "0ac7b1b9aa929ac1830133281bc76ffe1a861b40fa0e9b15f75bfce3d980d27a";
+        assert_eq!(link("pkg/cmd/pr/create/regexp_writer.go", Some(28)), format!("{page}{known}R28"));
+        let known = "7c37fdf181ecbb330b13c89d80b3a6b383158e2603ad698155bb10b0c1498357";
+        assert_eq!(link("test/fixedbugs/issue27836.dir/Äfoo.go", None), format!("{page}{known}"));
+        let odd = link("docs/使い方 の 説明#1.md", Some(3));
+        assert!(odd.strip_prefix(page).unwrap().bytes().all(|byte| byte.is_ascii_alphanumeric()), "{odd}");
     }
 
     #[test]
@@ -432,18 +236,21 @@ mod tests {
         let picture = ledger.add_document(work, "Before", PNG, 1).unwrap();
         let page = ledger.add_document(work, "Page", b"<!doctype html><p>", 1).unwrap();
         let point = Point { path: "a.rs".into(), line: Some(3), why: "It decides".into() };
-        let new = NewExplanation {
-            what: " It is faster ".into(),
-            points: vec![point.clone()],
-            before: vec![picture],
-            after: vec![],
-        };
+        let new =
+            NewExplanation { what: " It is faster ".into(), points: vec![point], before: vec![picture], after: vec![] };
         assert_eq!(ledger.explanation(&pull()).unwrap(), None);
         ledger.explain_pull(session, &pull(), HEAD, &new, 5).unwrap();
         let told = ledger.explanation(&pull()).unwrap().unwrap();
-        assert_eq!((told.head.as_str(), told.what.as_str(), told.points), (HEAD, "It is faster", vec![point]));
+        assert_eq!((told.head.as_str(), told.what.as_str()), (HEAD, "It is faster"));
+        assert_eq!((told.points[0].path.as_str(), told.points[0].line), ("a.rs", Some(3)));
         assert_eq!((told.before[0].id, told.after.len()), (picture, 0));
+        assert!(!told.is_old, "nobody has looked at GitHub yet");
         let next = HEAD.replace('0', "f");
+        let look = |ledger: &mut Ledger, head: &str| {
+            ledger.save_status(&pull(), &crate::ledger::tests::status(head, &[]), &[], 5).unwrap();
+            ledger.explanation(&pull()).unwrap().unwrap().is_old
+        };
+        assert_eq!((look(&mut ledger, HEAD), look(&mut ledger, &next)), (false, true));
         ledger.explain_pull(session, &pull(), &next, &new, 6).unwrap();
         assert_eq!(ledger.explanation(&pull()).unwrap().unwrap().head, next);
 

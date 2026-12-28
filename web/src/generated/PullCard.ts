@@ -44,6 +44,10 @@ left: Array<Left> | null,
  */
 ended_at: number | null, 
 /**
+ * When its agent last said what it changes.
+ */
+explained_at: number | null, 
+/**
  * Grows with each one that is registered, whatever its work.
  */
 added: number, };

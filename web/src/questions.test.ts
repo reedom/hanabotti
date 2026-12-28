@@ -32,7 +32,7 @@ function question(id: number, changes: Partial<Question> = {}): Question {
     documents: [],
     pictures: [],
     tool: null,
-    blocks: null, action: null, same_as: null, shown_with: null,
+    blocks: null, action: null, same_as: null, shown_with: null, is_pull_explained: false,
     ...changes,
   };
 }

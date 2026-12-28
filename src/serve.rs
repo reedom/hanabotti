@@ -12,7 +12,6 @@ use tokio::time::MissedTickBehavior;
 
 use crate::agent;
 use crate::app_key;
-use crate::changes::Reader;
 use crate::classify::message_link;
 use crate::config::{self, Config, SlackSettings};
 use crate::feedback::{Direct, inbox};
@@ -106,7 +105,6 @@ pub(crate) async fn serve(config: Config, listener: TcpListener, controls: Route
         key_file: path.with_file_name(app_key::FILE_NAME),
         port,
         is_trial: place::trial().is_some(),
-        changes: Arc::new(Reader::new(Some(Gh { path: config.gh_path.clone(), can_write: false }))),
         lookout: Arc::new(Lookout::new(config.clone())),
     };
     let app = server::router(state.clone()).merge(controls);

@@ -207,7 +207,6 @@ export const long: Script = {
     await wait("review", () => page.getByText(/再レビューを頼みました/).first().waitFor({ timeout: PATIENCE }));
     await real("review", async () => {
       await sleep(1300);
-      await press(page.getByRole("button", { name: "もう一度読む" }));
       await page.getByText(/上限を 200 件にした/).first().waitFor({ timeout: PATIENCE });
       await lookFrom(range, row, 10);
       await sleep(2500);

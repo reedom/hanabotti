@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::build;
+use crate::changes;
 use crate::closing;
 use crate::delivery::{self, Step};
 use crate::documents::{self, DocumentRef};
@@ -359,6 +360,8 @@ pub struct Question {
     /// The question whose card stands for this one, because it asked for the same action before.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub shown_with: Option<i64>,
+    /// Whether the agent of the pull request that this is about has said what it changes.
+    pub is_pull_explained: bool,
     #[serde(flatten)]
     pub content: NewQuestion,
     pub answer: Option<Answer>,
@@ -538,7 +541,7 @@ fn same(connection: &Connection, question: i64, content: &NewQuestion, state: Qu
 fn read(connection: &Connection, row: Columns) -> Result<Stored> {
     let (id, work, state, is_held, content, answer, answered_by, created_at, ended_at, held_at) = row;
     let state = from_word(state)?;
-    let content = serde_json::from_str(&content)?;
+    let content: NewQuestion = serde_json::from_str(&content)?;
     let same = if state == QuestionState::Closed { vec![] } else { same(connection, id, &content, state)? };
     let shown_with = same.first().copied().filter(|first| *first != id);
     let mut is_blocking = state == QuestionState::Open && (is_held || self::is_blocking(connection, id, &content)?);
@@ -554,6 +557,8 @@ fn read(connection: &Connection, row: Columns) -> Result<Stored> {
         is_held,
         is_blocking,
         shown_with,
+        is_pull_explained: content.pull.as_ref().map(|pull| changes::is_explained(connection, pull)).transpose()?
+            == Some(true),
         content,
         answer: answer.map(|answer| serde_json::from_str(&answer)).transpose()?,
         answered_by: answered_by.map(from_word).transpose()?,

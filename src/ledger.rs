@@ -291,6 +291,9 @@ pub struct PullCard {
     /// When it was merged or closed. None if that was before the record began.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub ended_at: Option<i64>,
+    /// When its agent last said what it changes.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub explained_at: Option<i64>,
     /// Grows with each one that is registered, whatever its work.
     #[cfg_attr(test, ts(type = "number"))]
     pub added: i64,
@@ -1211,7 +1214,8 @@ impl Ledger {
                     without_ci IS NOT NULL AND ready_head IS status ->> '$.head',
                     (SELECT max(at) FROM pull_changes AS change WHERE change.repo = pulls.repo
                          AND change.number = pulls.number AND change.state IN ('merged', 'closed')),
-                    rowid
+                    rowid,
+                    (SELECT at FROM explanations AS told WHERE told.repo = pulls.repo AND told.number = pulls.number)
              FROM pulls WHERE work = ?1 ORDER BY rowid",
         )?;
         let mut rows = statement.query([work])?;
@@ -1247,6 +1251,7 @@ impl Ledger {
                 checked_at: row.get(7)?,
                 ended_at: row.get(14)?,
                 added: row.get(15)?,
+                explained_at: row.get(16)?,
             });
         }
         Ok(cards)

@@ -10,7 +10,6 @@ use tokio::sync::watch;
 
 use super::outside::{self, Github, Slack};
 use super::story;
-use crate::changes::Reader;
 use crate::config::Config;
 use crate::delivery::{NewPull, Policy, Step, StepResult};
 use crate::feedback::{Direct, format_time};
@@ -54,7 +53,6 @@ pub(super) struct Play {
     pub(super) github: Github,
     pub(super) slack: Slack,
     /// What the pull requests change. Nothing reads it from GitHub.
-    pub(super) changes: Arc<Reader>,
     later: Vec<Later>,
     /// The sessions whose turn has not ended.
     busy: HashSet<i64>,
@@ -75,7 +73,6 @@ impl Play {
             config: outside::config(),
             github: Github::default(),
             slack: Slack::default(),
-            changes: Arc::default(),
             later: vec![],
             busy: HashSet::new(),
             closed_tabs: HashSet::new(),
@@ -358,7 +355,6 @@ impl Play {
     fn explain(&mut self, work: i64, pull: &PullKey, now: i64) -> Result<()> {
         let session = self.session(work)?;
         let status = self.github.status_of(pull).context("the pull request is gone")?;
-        self.changes.keep(pull, story::changes(pull, &status.head, self.cast.is_reviewed));
         let is_reviewed = self.cast.is_reviewed;
         let mut ledger = self.ledger();
         let explanation = story::explanation(&mut ledger, work, pull, &status.title, is_reviewed, now)?;
