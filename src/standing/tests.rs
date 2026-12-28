@@ -178,11 +178,13 @@ async fn without_a_comment_in_the_link_everybody_who_wrote_just_then_has_to_be_a
         // The words of a stranger may be old, and edited just now.
         ("stranger", vec![review("writer", just_now)], vec![], outsider),
         ("stranger", vec![], vec![bot(just_now)], outsider),
+        // Whatever the app told of is not among what GitHub lists.
+        ("writer", vec![review("stranger", long_ago)], vec![], Some(Standing::Unknown)),
         ("bot", vec![], vec![bot(just_now)], Some(Standing::Unknown)),
     ] {
         let mut node = if author == "bot" { bot(long_ago) } else { by(author, "createdAt", long_ago) };
         node["comments"] = json!({ "nodes": comments });
-        node["reviews"] = json!({ "nodes": reviews });
+        node["reviews"] = json!({ "pageInfo": { "hasPreviousPage": false }, "nodes": reviews });
         let around = json!({ "data": { "repository": { "issueOrPullRequest": node } } });
         let mut machine = Machine::new(false, "ADMIN");
         std::fs::write(machine.directory.path().join("around"), around.to_string()).unwrap();
@@ -190,6 +192,19 @@ async fn without_a_comment_in_the_link_everybody_who_wrote_just_then_has_to_be_a
         machine.check(0).await;
         assert_eq!((machine.is_checked(), machine.standing()), (true, expected), "{around}");
     }
+}
+
+#[test]
+fn an_older_review_may_have_been_submitted_now() {
+    let by_writer = json!({ "login": "writer", "__typename": "User" });
+    let at = "2026-12-22T11:59:58Z";
+    let mut node = json!({
+        "author": by_writer, "createdAt": at, "comments": { "nodes": [] },
+        "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] }
+    });
+    assert_eq!(recent_authors(&node, now()).unwrap(), ["writer", "writer"]);
+    node["reviews"]["pageInfo"] = json!({ "hasPreviousPage": true, "startCursor": "R1" });
+    assert!(recent_authors(&node, now()).unwrap().is_empty());
 }
 
 #[tokio::test]

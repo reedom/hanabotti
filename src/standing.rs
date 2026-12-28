@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::time::MissedTickBehavior;
 
 use crate::config::Config;
-use crate::feedback::{list, login, parse_time, text};
+use crate::feedback::{list, login, page, parse_time, text};
 use crate::github::Gh;
 use crate::ledger::{Ledger, PullKey};
 use crate::serve::now_ms;
@@ -105,9 +105,10 @@ fn place(subject: &PullKey, anchor: &str) -> Option<String> {
     Some(format!("repos/{repo}/pulls/comments/{id}"))
 }
 
-/// Its author, whose words may have been edited just now, and everybody who wrote on it shortly before then.
+/// Everybody who wrote on it shortly before then, and its author, whose words may have been edited just now. Nobody
+/// when it cannot be told whether somebody is missing.
 fn recent_authors(node: &Value, told_at: i64) -> Result<Vec<String>> {
-    let mut found = vec![login(&node["author"])?];
+    let mut found = vec![];
     let mut add = |thing: &Value, time: &str| -> Result<()> {
         // A review that is not submitted has no time.
         if thing[time].is_null() {
@@ -119,6 +120,7 @@ fn recent_authors(node: &Value, told_at: i64) -> Result<Vec<String>> {
         }
         Ok(())
     };
+    add(node, "createdAt")?;
     for comment in list(&node["comments"])? {
         add(comment, "createdAt")?;
     }
@@ -127,6 +129,13 @@ fn recent_authors(node: &Value, told_at: i64) -> Result<Vec<String>> {
         for review in list(&node["reviews"])? {
             add(review, "submittedAt")?;
         }
+        // They are listed by when they were started, so that an older one may be the one that was submitted now.
+        if page(&node["reviews"], "hasPreviousPage", "startCursor")?.is_some() {
+            return Ok(vec![]);
+        }
+    }
+    if !found.is_empty() {
+        found.push(login(&node["author"])?);
     }
     Ok(found)
 }
@@ -177,11 +186,11 @@ impl Gh {
         }
         let (owner, name) = subject.repo.split_once('/').context("a repository without an owner")?;
         let author = "author{login __typename}";
-        let written = format!("{author} comments(last:50){{nodes{{createdAt {author}}}}}");
+        let written = format!("createdAt {author} comments(last:50){{nodes{{createdAt {author}}}}}");
         let query = format!(
             "query($owner:String!,$name:String!,$number:Int!){{repository(owner:$owner,name:$name){{\
              issueOrPullRequest(number:$number){{... on Issue{{{written}}} ... on PullRequest{{{written} \
-             reviews(last:50){{nodes{{submittedAt {author}}}}}}}}}}}}}"
+             reviews(last:50){{pageInfo{{hasPreviousPage startCursor}} nodes{{submittedAt {author}}}}}}}}}}}}}"
         );
         let number = subject.number.to_string();
         let data = self.graphql(&query, &[("owner", owner), ("name", name), ("number", &number)]).await?;

@@ -153,14 +153,15 @@ fn apply_in(connection: &Connection, action: &Action, now: i64) -> Result<()> {
         Action::Ignore => {}
         Action::Record(event) => {
             let summary: String = event.summary.chars().take(SUMMARY_CHARACTERS).collect();
-            // A redelivered or edited message keeps resolved_at, so an item the user closed stays closed. It keeps its
-            // standing, too, because GitHub was asked already.
+            // A redelivered or edited message keeps resolved_at, so an item the user closed stays closed. It keeps
+            // its standing, too, because GitHub was asked already, unless GitHub now says to hold it back.
             connection.execute(
                 "INSERT INTO events (source_id, item_key, source, level, kind, actor, title, summary, target, occurred_at, unclassified, text, standing)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (source_id) DO UPDATE SET level = excluded.level, kind = excluded.kind, actor = excluded.actor,
                      title = excluded.title, summary = excluded.summary, target = excluded.target,
-                     unclassified = excluded.unclassified, text = excluded.text",
+                     unclassified = excluded.unclassified, text = excluded.text,
+                     standing = iif(excluded.standing IN ('outsider', 'unknown'), excluded.standing, standing)",
                 params![
                     event.source_id,
                     event.item_key,
@@ -434,6 +435,20 @@ mod tests {
 
     fn event_count(store: &Store) -> i64 {
         store.connection.query_row("SELECT count(*) FROM events", [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_verdict_about_the_author_replaces_none_and_is_not_asked_for_again() {
+        let (_directory, mut store) = store();
+        let with = |standing| NewEvent { standing, ..event("a", "k", Level::Attention, 1) };
+        let shown = |store: &Store| (store.items(false).unwrap()[0].withheld, store.unchecked().unwrap().len());
+        record(&mut store, with(None));
+        record(&mut store, with(Some(Standing::Unchecked)));
+        assert_eq!(shown(&store), (None, 0));
+        record(&mut store, with(Some(Standing::Outsider)));
+        assert_eq!(shown(&store), (Some(Standing::Outsider), 0));
+        record(&mut store, with(Some(Standing::Unchecked)));
+        assert_eq!(shown(&store), (Some(Standing::Outsider), 0));
     }
 
     #[test]
