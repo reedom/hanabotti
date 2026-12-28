@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { chromium } from "playwright-core";
 import { type Box, type Film, PAGE } from "./studio.ts";
 import type { Scene } from "./scenes.ts";
-import { ease, filmAt, type Piece, pieceAt } from "./timeline.ts";
+import { darknessAt, ease, filmAt, type Piece, pieceAt } from "./timeline.ts";
 
 export const RATE = 30;
 /** Above the caption, so that the caption hides nothing. */
@@ -11,7 +11,6 @@ const AREA = { width: 1920, height: 930 };
 const WORKERS = 5;
 const TURN = 0.8;
 const RING = 0.5;
-const FADE = 0.25;
 /** No text gets larger than what was filmed. */
 const MAX_SCALE = 2;
 
@@ -78,16 +77,14 @@ function pictureAt(at: number, scenes: Scene[], pieces: Piece[], film: Film) {
   const same = scene.drawn ? scenes.filter(({ drawn }) => drawn === scene.drawn) : [];
   const own = pieces.filter((one) => same.some(({ name }) => name === one.scene));
   const [start, end] = own.length > 0 ? [own[0].start, own[own.length - 1].end] : [0, 0];
-  // Only where a drawn scene and the filmed ones meet, and at both ends.
-  const edge = scene.drawn ? Math.min(at - start, end - at) : FADE;
   return {
     ...(time === null ? {} : filmed(film, time)),
     terminal: scene.drawn === "terminal" ? terminal(at - start, end - start) : null,
-    // The first line stands there already.
-    end: scene.drawn === "end" ? { more: same.slice(1).map(({ caption }) => caption), isMoreShown: scene !== same[0] } : null,
+    // The first line stands there already. The opening looks the same, with the same room below.
+    end: scene.drawn === "end" || scene.drawn === "opening" ? { more: scenes.filter(({ drawn }) => drawn === "end").slice(1).map(({ caption }) => caption), isMoreShown: scene.drawn === "end" && scene !== same[0] } : null,
     isFast: piece.speed > 1.2,
     caption: scene.caption,
-    dark: 1 - ease(edge / FADE),
+    dark: darknessAt(scenes, pieces, at),
   };
 }
 

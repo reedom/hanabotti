@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filmAt, lay, type Part, subtitles } from "./timeline.ts";
+import { darknessAt, filmAt, lay, type Part, subtitles } from "./timeline.ts";
 
 const real = (scene: string, from: number, to: number): Part => ({ scene, from, to, isWait: false });
 const wait = (scene: string, from: number, to: number): Part => ({ scene, from, to, isWait: true });
@@ -47,4 +47,19 @@ test("times that do not add up exactly stay times", () => {
   const scenes = [0.2, 8.1, 0.7].map((seconds) => scene("a", seconds));
   const ends = [...subtitles(scenes).matchAll(/--> (\S+)/g)].map(([, end]) => end);
   assert.deepEqual(ends, ["00:00:00,200", "00:00:08,300", "00:00:09,000"]);
+});
+
+test("the opening has no subtitle, and its time counts for the same words at the end", () => {
+  const words = { caption: "二つに分けて読む文" };
+  const scenes = [{ name: "opening", seconds: 0.5, drawn: "opening" as const, ...words }, scene("a", 1), { name: "end", seconds: 1, drawn: "end" as const, ...words }];
+  assert.equal(subtitles(scenes), "1\n00:00:00,500 --> 00:00:01,500\na\n\n2\n00:00:01,500 --> 00:00:02,500\n二つに分けて読む文\n");
+  assert.throws(() => subtitles(scenes.slice(1)), /end/);
+});
+
+test("the first picture is bright, and so is the way to the next scene", () => {
+  const opening = { ...scene("opening", 1.5), drawn: "opening" as const };
+  const scenes = [opening, { ...scene("t", 2), drawn: "terminal" as const }, scene("a", 2), { ...scene("end", 2), drawn: "end" as const }];
+  const pieces = lay(scenes, [real("a", 0, 2)]);
+  for (const at of [0, 1.49, 1.5, 1.6, 4]) assert.equal(darknessAt(scenes, pieces, at), 0, `${at}`);
+  for (const at of [3.49, 5.51, 7.49]) assert.ok(darknessAt(scenes, pieces, at) > 0.9, `${at}`);
 });
