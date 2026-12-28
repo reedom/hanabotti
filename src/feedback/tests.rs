@@ -320,6 +320,7 @@ async fn a_title_is_let_through_like_the_words_of_whoever_opened_it() {
     for (permission, opened_by, expected) in [
         ("ADMIN", "writer", None),
         ("ADMIN", "stranger", outsider),
+        ("ADMIN", "ci[bot]", unknown),
         ("READ", "writer", unknown),
         ("READ", "owner", None),
     ] {

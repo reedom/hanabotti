@@ -217,7 +217,8 @@ async fn a_title_goes_only_if_whoever_opened_it_may_write() {
     for (is_private, permission, target, opened_by, expected) in [
         (false, "ADMIN", link, "writer", None),
         (false, "ADMIN", link, "stranger", outsider),
-        (false, "ADMIN", link, "ci[bot]", None),
+        (false, "ADMIN", link, "ci[bot]", unknown),
+        (true, "READ", link, "ci[bot]", None),
         (false, "READ", link, "writer", unknown),
         (false, "ADMIN", discussion, "writer", unknown),
         (true, "READ", link, "stranger", None),

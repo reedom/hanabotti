@@ -185,6 +185,15 @@ impl Gh {
         Ok((!may_write).then_some(Standing::Outsider))
     }
 
+    /// None when an agent may read the title that the account chose. A bot may take it from the words of a stranger, and
+    /// GitHub does not tell what a bot may do.
+    pub(crate) async fn title_standing_of(&self, repo: &str, access: Access, author: &str) -> Result<Option<Standing>> {
+        if access != Access::Private && author.ends_with("[bot]") {
+            return Ok(Some(Standing::Unknown));
+        }
+        self.standing_of(repo, access, author).await
+    }
+
     async fn access_to(&self, repo: &str) -> Result<Access> {
         let (owner, name) = repo.split_once('/').context("a repository without an owner")?;
         let query = format!("query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{FIELDS}}}}}");
@@ -250,7 +259,7 @@ impl Gh {
         };
         let answer: Value = serde_json::from_slice(&answer)?;
         let Some(author) = answer["user"]["login"].as_str() else { return Ok(Some(Standing::Unknown)) };
-        self.standing_of(&subject.repo, access, author).await
+        self.title_standing_of(&subject.repo, access, author).await
     }
 
     async fn check_author(&self, event: &Unchecked, subject: &PullKey, access: Access) -> Result<Option<Standing>> {

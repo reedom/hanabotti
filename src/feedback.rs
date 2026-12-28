@@ -418,10 +418,8 @@ impl Comments for Gh {
         }
         // The user may take part where GitHub does not tell what they may do.
         if conversation.author != conversation.viewer {
-            conversation.title_standing = match standings.get(&conversation.author) {
-                Some(standing) => *standing,
-                None => self.standing_of(&conversation.subject.repo, access, &conversation.author).await?,
-            };
+            let Conversation { subject, author, .. } = &conversation;
+            conversation.title_standing = self.title_standing_of(&subject.repo, access, author).await?;
         }
         Ok(conversation)
     }
