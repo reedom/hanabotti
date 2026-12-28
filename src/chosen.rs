@@ -111,6 +111,16 @@ impl Terminal for Chosen {
         on!(self, terminal => terminal.screen(block).await)
     }
 
+    async fn text(&self, block: &str) -> Result<String> {
+        self.check(block)?;
+        on!(self, terminal => terminal.text(block).await)
+    }
+
+    async fn press_escape(&self, block: &str) -> Result<()> {
+        self.check(block)?;
+        on!(self, terminal => terminal.press_escape(block).await)
+    }
+
     async fn mode(&self, block: &str) -> Result<Option<String>> {
         self.check(block)?;
         on!(self, terminal => terminal.mode(block).await)

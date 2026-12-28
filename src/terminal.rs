@@ -76,6 +76,10 @@ pub trait Terminal {
     /// Whether the group of tabs exists. It may have no tab.
     fn has_place(&self, place: &str) -> impl Future<Output = Result<bool>> + Send;
     fn screen(&self, block: &str) -> impl Future<Output = Result<Screen>> + Send;
+    /// What the tab shows now, line by line and without styles.
+    fn text(&self, block: &str) -> impl Future<Output = Result<String>> + Send;
+    /// Presses Escape once. Whoever calls this has just read what it closes.
+    fn press_escape(&self, block: &str) -> impl Future<Output = Result<()>> + Send;
     /// The permission mode that Claude Code shows, as its hooks and options name it. None when it shows none.
     fn mode(&self, block: &str) -> impl Future<Output = Result<Option<String>>> + Send;
     /// Opens a second half below the block, in the same tab. The user keeps seeing what they see.

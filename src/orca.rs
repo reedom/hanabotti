@@ -406,6 +406,16 @@ impl Terminal for Orca {
         self.screen_of(&pane.handle).await
     }
 
+    async fn text(&self, block: &str) -> Result<String> {
+        let pane = self.open_pane(block).await?;
+        Ok(lines_of(&self.read(&pane.handle).await?))
+    }
+
+    async fn press_escape(&self, block: &str) -> Result<()> {
+        let pane = self.open_pane(block).await?;
+        self.run(&["terminal", "send", "--terminal", &pane.handle, "--text", "\x1b"]).await.map(|_| ())
+    }
+
     async fn mode(&self, block: &str) -> Result<Option<String>> {
         let pane = self.open_pane(block).await?;
         Ok(read_mode(&lines_of(&self.read(&pane.handle).await?)).map(str::to_string))
@@ -609,6 +619,15 @@ esac"#
             assert!(orca.submit(BLOCK, "hello").await.is_err());
             assert!(!calls(&directory).contains("send"));
         }
+    }
+
+    #[tokio::test]
+    async fn escape_is_sent_alone() {
+        let (directory, orca) = showing(r#"["Do you want to proceed?","❯ 1. Yes"]"#, "", "null");
+        assert!(orca.text(BLOCK).await.unwrap().contains("❯ 1. Yes"));
+        orca.press_escape(BLOCK).await.unwrap();
+        assert_eq!(typed(&directory).as_deref(), Some("\x1b"));
+        assert!(!calls(&directory).contains("enter"));
     }
 
     #[tokio::test]
