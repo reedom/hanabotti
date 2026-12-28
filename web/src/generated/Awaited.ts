@@ -6,9 +6,9 @@ import type { Step } from "./Step";
  */
 export type Awaited = { "kind": "task", id: number, title: string | null, 
 /**
- * Not one of the build of the project, which the page shows in another place.
+ * The page shows the tasks of a build on its map, and only one that is picked in full.
  */
-is_own: boolean, } | { "kind": "pull", repo: string, number: number, 
+is_in_build: boolean, } | { "kind": "pull", repo: string, number: number, 
 /**
  * The step that comes next.
  */

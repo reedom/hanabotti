@@ -3,23 +3,8 @@ import type { Task } from "./generated/Task";
 import { Linked } from "./Linked";
 import { type byState, changedOn } from "./projects";
 import { Asking, Group, Groups, InLine, TaskMark } from "./TicketList";
-import { type Wait, waitsOf } from "./waits";
-
-function Waiting({ waits }: { waits: Wait[] }) {
-  if (waits.length === 0) return <p>続きを始めるのを待っている</p>;
-  return (
-    <p>
-      {waits.map(({ name, href, rest }, index) => (
-        <span key={`${href}:${name}`}>
-          {index > 0 && "、"}
-          {href === null ? name : <a href={href} {...(href.startsWith("https:") && { target: "_blank", rel: "noreferrer" })}>{name}</a>}
-          {rest}
-        </span>
-      ))}
-      を待っている
-    </p>
-  );
-}
+import { Waiting } from "./Waiting";
+import { waitsOf } from "./waits";
 
 /** While it is closed, a press anywhere opens it, so its links wait until then. */
 function TaskRow({ task, now }: { task: Task; now: number }) {

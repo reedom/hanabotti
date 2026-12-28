@@ -738,21 +738,6 @@ impl Ledger {
         self.change_task(work, task, &TaskChange { state, note, ..TaskChange::default() }, now)
     }
 
-    /// Takes the place of the tickets that the task had.
-    pub fn set_task_tickets(&mut self, work: i64, task: i64, tickets: &[String]) -> Result<()> {
-        for ticket in tickets {
-            self.require_ticket(work, ticket)?;
-        }
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sql = "SELECT count(*) > 0 FROM tasks WHERE id = ?2 AND work = ?1";
-        if !transaction.query_row(sql, [work, task], |row| row.get::<_, bool>(0))? {
-            bail!("this work has no such task");
-        }
-        history::set_tickets(&transaction, task, tickets)?;
-        transaction.commit()?;
-        Ok(())
-    }
-
     /// Until the question ends.
     pub fn wait_for_answer(&mut self, work: i64, task: i64, question: i64, note: Option<&str>, now: i64) -> Result<()> {
         let state = TaskState::Waiting;
@@ -951,9 +936,11 @@ mod tests {
         };
         assert!(ledger.add_task(work, &new("DEMO-9"), 2).is_err());
         let task = ledger.add_task(work, &new("DEMO-1"), 2).unwrap();
-        assert!(ledger.set_task_tickets(work, task, &["DEMO-9".into()]).is_err());
+        let tickets = ["DEMO-9".to_string()];
+        let change = TaskChange { state: TaskState::Running, tickets: Some(&tickets), ..TaskChange::default() };
+        assert!(ledger.change_task(work, task, &change, 2).is_err());
         ledger.link_ticket(work, "DEMO-9").unwrap();
-        ledger.set_task_tickets(work, task, &["DEMO-9".into()]).unwrap();
+        ledger.change_task(work, task, &change, 2).unwrap();
         ledger.set_task(work, task, TaskState::Done, None, 3).unwrap();
         assert_eq!(ledger.board().unwrap()[0].about.tasks[0].tickets, ["DEMO-9"]);
     }

@@ -33,6 +33,14 @@ const route = (own: WorkCard, others: WorkCard[] = [], questions: Question[] = [
 const marks = (own: WorkCard) => Object.fromEntries(route(own).groups.flatMap(({ rows }) => rows.map((row) => [row.task.id, row.mark])));
 const ids = (own: WorkCard) => route(own).groups.map(({ rows, stops }) => [rows.map((row) => row.task.id), stops.map((stop) => stop.pull.number)]);
 
+it("tells what a stopped task waits for, and does not call it the next one", () => {
+  const waits = [{ awaited: { kind: "date" as const, date: "2027-01-07" }, is_over: false }];
+  const own = build([task(1, { note: "測る", waits }), task(2, { is_released: true }), task(3, { note: "まだ" })], [], {}, 2, null);
+  expect(marks(own)).toEqual({ 1: "later", 2: "next", 3: "next" });
+  const texts = route(own).groups.flatMap(({ rows }) => rows.map((row) => [row.task.id, row.text]));
+  expect(Object.fromEntries(texts)).toEqual({ 1: "1/7 を待っている", 2: "続きを始めるのを待っている", 3: "まだ" });
+});
+
 describe("stopOf", () => {
   const at = (more: Partial<PullCard>) => {
     const { at, state, text } = stopOf(pull(1, more), []);

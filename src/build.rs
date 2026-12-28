@@ -2520,7 +2520,8 @@ pub(crate) mod tests {
         ledger.set_task(work, change, TaskState::Done, None, 11).unwrap();
         ledger.finish(session, 12).unwrap();
         assert!(ledger.wake_build_at(session, 20).is_err(), "nothing is left to wait for");
-        ledger.set_task(work, change, TaskState::Stopped, None, 13).unwrap();
+        let waits_for = &[waits::WaitsFor::Other("the release".into())];
+        ledger.change_task(work, change, &TaskChange { waits_for, ..TaskChange::default() }, 13).unwrap();
         assert!(news_at(&mut ledger, session, 20).is_empty(), "the end took the time back");
 
         ledger.wake_build_at(session, 30).unwrap();

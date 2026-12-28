@@ -9,7 +9,8 @@ use crate::ledger::PullKey;
 use crate::projects::{TaskState, Turn, WorkKind};
 
 /// `waits_round` counts how often the agent wrote what a task waits for, so that each time gets news of its own.
-/// `is_released` marks a task whose question has ended, until its agent goes on with it.
+/// `is_released` marks a task whose question has ended, until its agent goes on with it. The tasks of a project build
+/// go by the line instead.
 pub(crate) const CHANGES: &str = "
 CREATE TABLE task_waits (
     task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
@@ -23,7 +24,7 @@ ALTER TABLE tasks ADD COLUMN is_released INTEGER NOT NULL DEFAULT 0;
 DROP TRIGGER stop_waiting_tasks;
 CREATE TRIGGER stop_waiting_tasks AFTER UPDATE OF state ON questions WHEN NEW.state <> 'open' BEGIN
     UPDATE tasks SET state = 'stopped', question = NULL, updated_at = ifnull(NEW.ended_at, updated_at),
-        is_released = 1, waits_round = waits_round + 1
+        is_released = (SELECT project IS NULL FROM works WHERE works.id = tasks.work), waits_round = waits_round + 1
     WHERE question = NEW.id;
 END;
 ";
@@ -41,11 +42,11 @@ DROP TABLE task_waits;
 ";
 
 /// Agents that started earlier do not know the rule, so this says all of it.
-const RULE: &str = "a stopped task needs \"waits_for\", a list of what it waits for: {\"task\": NUMBER} (another task of this project or of its build), \
+const RULE: &str = "a stopped task needs \"waits_for\", a list of what it waits for: {\"task\": NUMBER} (another task of this work, or of the build of this project), \
      {\"pull\": \"OWNER/NAME#NUMBER\"}, {\"thread\": NUMBER} (a conversation of \"thread set\", by its number in \"hanabotti status\"), \
      {\"date\": \"2027-01-07\"}, or {\"other\": \"what hanabotti cannot see, in a few words\"}. You hear when all of them are over. \
      A task that waits for the answer of the user is \"waiting\" with \"question\". \
-     A task that waits for nothing goes on (\"running\") or is \"done\". \
+     A task that waits for nothing goes on (\"running\", or \"task start\" outside of a project) or is \"done\". \
      When only the use by the user will show whether it works, set it to \"done\" and say in the note what nobody has checked";
 
 /// As the agent writes it.
@@ -69,8 +70,8 @@ pub enum Awaited {
         #[cfg_attr(test, ts(type = "number"))]
         id: i64,
         title: Option<String>,
-        /// Not one of the build of the project, which the page shows in another place.
-        is_own: bool,
+        /// The page shows the tasks of a build on its map, and only one that is picked in full.
+        is_in_build: bool,
     },
     Pull {
         repo: String,
@@ -209,15 +210,14 @@ impl WaitsFor {
         })
     }
 
-    /// `task` is the one that waits.
-    fn awaited(self, connection: &Connection, task: i64) -> Result<Awaited> {
+    fn awaited(self, connection: &Connection) -> Result<Awaited> {
         Ok(match self {
             WaitsFor::Task(id) => {
-                let sql = "SELECT title, work = (SELECT work FROM tasks WHERE id = ?2) FROM tasks WHERE id = ?1";
-                let found: Option<(String, bool)> =
-                    connection.query_row(sql, [id, task], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-                let is_own = found.as_ref().is_none_or(|(_, is_own)| *is_own);
-                Awaited::Task { id, title: found.map(|(title, _)| title), is_own }
+                let sql = "SELECT title, kind FROM tasks JOIN works ON works.id = work WHERE tasks.id = ?1";
+                let found: Option<(String, WorkKind)> =
+                    connection.query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+                let is_in_build = found.as_ref().is_some_and(|(_, kind)| *kind == WorkKind::Build);
+                Awaited::Task { id, title: found.map(|(title, _)| title), is_in_build }
             }
             WaitsFor::Pull(pull) => {
                 let PullKey { repo, number } = pull.parse()?;
@@ -275,7 +275,7 @@ pub(crate) fn of(connection: &Connection, task: i64) -> Result<Vec<TaskWait>> {
     waits
         .into_iter()
         .map(|wait| {
-            Ok(TaskWait { is_over: wait.end(connection, &today)?.is_some(), awaited: wait.awaited(connection, task)? })
+            Ok(TaskWait { is_over: wait.end(connection, &today)?.is_some(), awaited: wait.awaited(connection)? })
         })
         .collect()
 }
@@ -307,16 +307,25 @@ pub(crate) fn set(
             "a task of a build waits for others with \"after\", and for a place by itself, so leave \"waits_for\" out"
         );
     }
-    // One of its own names no wait before "task start", so nothing asks it for one.
-    if kind == WorkKind::Project && state == TaskState::Stopped && waits.is_empty() {
-        bail!("{RULE}");
+    if state == TaskState::Stopped && project.is_none() && waits.is_empty() {
+        // Outside of a project, a task that has not begun is stopped as well, and "task start" begins it.
+        let has_begun = kind == WorkKind::Build
+            && connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM task_changes WHERE task = ?1 AND state <> ?2)
+                     OR EXISTS (SELECT 1 FROM task_waits WHERE task = ?1)",
+                params![task, TaskState::Stopped],
+                |row| row.get(0),
+            )?;
+        if kind == WorkKind::Project || has_begun {
+            bail!("{RULE}");
+        }
     }
     let today = day(connection, Some(now))?;
     let mut over = vec![];
     for wait in waits {
         wait.require(connection, work, task)?;
         if let Some(end) = wait.end(connection, &today)? {
-            over.push(format!("{}: {end}", wait.clone().awaited(connection, task)?.name()));
+            over.push(format!("{}: {end}", wait.clone().awaited(connection)?.name()));
         }
     }
     if !over.is_empty() {
@@ -334,7 +343,7 @@ pub(crate) fn set(
 }
 
 const LOOK_AGAIN: &str =
-    "続きを始めて running にするか、終わっていれば done にする。まだ待つものがあれば、task set で waits_for に書き直す";
+    "続きを始めるか、終わっていれば done にする。まだ待つものがあれば、task set で waits_for に書き直す";
 
 /// Tells the agents about the tasks that wait for nothing any more. The news itself says that it was told.
 pub(crate) fn tell(connection: &Connection, now: i64) -> Result<()> {
@@ -355,7 +364,7 @@ pub(crate) fn tell(connection: &Connection, now: i64) -> Result<()> {
         let count = waits.len();
         for wait in waits {
             if let Some(end) = wait.end(connection, &today)? {
-                ends.push(format!("{}（{end}）", wait.awaited(connection, task)?.name()));
+                ends.push(format!("{}（{end}）", wait.awaited(connection)?.name()));
             }
         }
         if ends.len() == count {
@@ -372,13 +381,11 @@ fn tell_of_released(connection: &Connection, now: i64) -> Result<()> {
     let mut statement = connection.prepare(
         "SELECT tasks.id, title, tasks.work, waits_round FROM tasks JOIN works ON works.id = tasks.work
              JOIN sessions ON sessions.work = tasks.work AND ended_at IS NULL
-         WHERE state = ?1 AND is_released AND kind IN (?2, ?3) AND project IS NULL AND tasks.place IS NULL AND is_waiting AND removed_at IS NULL AND closed_at IS NULL
+         WHERE state = ?1 AND is_released AND tasks.place IS NULL AND is_waiting AND removed_at IS NULL AND closed_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM deliveries WHERE work = tasks.work AND read_at IS NULL)",
     )?;
     let released: Vec<(i64, String, i64, i64)> = statement
-        .query_map(params![TaskState::Stopped, WorkKind::Project, WorkKind::Build], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
+        .query_map([TaskState::Stopped], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (task, title, work, round) in released {
         let reason = format!("作業 {task}「{title}」が待っていた質問は片付いた。{LOOK_AGAIN}");
@@ -394,13 +401,15 @@ pub(crate) fn migrate(connection: &Connection) -> Result<()> {
         .prepare(
             "SELECT works.id, group_concat(tasks.id, '、'), CAST(unixepoch('subsec') * 1000 AS INTEGER)
              FROM works JOIN tasks ON tasks.work = works.id
-             WHERE kind = ?1 AND state = ?2 AND removed_at IS NULL AND closed_at IS NULL GROUP BY works.id",
+             WHERE state = ?1 AND project IS NULL
+             AND (kind = ?2 OR EXISTS (SELECT 1 FROM task_changes WHERE task = tasks.id AND task_changes.state <> ?1))
+             AND removed_at IS NULL AND closed_at IS NULL GROUP BY works.id",
         )?
-        .query_map(params![WorkKind::Project, TaskState::Stopped], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .query_map(params![TaskState::Stopped, WorkKind::Project], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (work, tasks, now) in works {
         let reason = format!(
-            "止まっている作業には、何を待っているかを書くようになった。作業 {tasks} を見直し、終わっていれば done、始められれば running、\
+            "止まっている作業には、何を待っているかを書くようになった。作業 {tasks} を見直し、終わっていれば done にし、始められれば続きを始め、\
              まだ待つなら task set に {{\"state\": \"stopped\", \"waits_for\": [...]}} を渡す。書ける種類は \
              {{\"task\": 番号}}、{{\"pull\": \"OWNER/NAME#番号\"}}、{{\"thread\": 番号}}、{{\"date\": \"2027-01-07\"}}、{{\"other\": \"文\"}}"
         );
@@ -501,13 +510,17 @@ mod tests {
     }
 
     #[test]
-    fn work_without_a_project_may_say_it_and_hears_of_it() {
+    fn work_without_a_project_says_it_once_the_task_has_begun() {
         let (_directory, mut ledger, _) = scene();
         let work = ledger.add_build("Alone", "Goal", &[], Step::Qa, Author::User, 1).unwrap();
         let session = ledger.add_session(work, std::path::Path::new("/w/alone"), 1).unwrap();
         let [needed, task, plain] = [(); 3].map(|()| add(&mut ledger, work));
         wait(&mut ledger, work, plain, &[]).unwrap();
+        ledger.start_task(session, plain, 9, 3).unwrap();
+        assert!(wait(&mut ledger, work, plain, &[]).is_err(), "it has begun");
+        ledger.set_task(work, plain, TaskState::Done, None, 3).unwrap();
         wait(&mut ledger, work, task, &[WaitsFor::Task(needed)]).unwrap();
+        assert!(wait(&mut ledger, work, task, &[]).is_err(), "a new note alone would lose what it waits for");
         assert!(told(&mut ledger, session, 4).is_empty());
         ledger.set_task(work, needed, TaskState::Done, None, 5).unwrap();
         assert_eq!(told(&mut ledger, session, 6).len(), 1);
@@ -669,6 +682,49 @@ mod tests {
     }
 
     #[test]
+    fn nobody_hears_before_everything_goes_on() {
+        let (_directory, mut ledger, session) = scene();
+        let [task, needed] = [(); 2].map(|()| add(&mut ledger, PROJECT));
+        wait(&mut ledger, PROJECT, task, &[WaitsFor::Task(needed)]).unwrap();
+        ledger.stop_all(4).unwrap();
+        ledger.set_task(PROJECT, needed, TaskState::Done, None, 5).unwrap();
+        for now in [6, 7] {
+            ledger.wake_due(now).unwrap();
+        }
+        assert_eq!(ledger.stopped().unwrap().unwrap().next.news, 1, "it is kept until then");
+        let round = ledger.round().unwrap();
+        ledger.go_on(round, 8).unwrap().unwrap();
+        assert_eq!(told(&mut ledger, session, 9).len(), 1);
+        assert!(told(&mut ledger, session, 10).is_empty());
+    }
+
+    #[test]
+    fn news_about_a_task_does_not_stop_a_merge() {
+        let (_directory, mut ledger, session) = scene();
+        ledger.finish_news(session, 2).unwrap();
+        let [task, needed] = [(); 2].map(|()| add(&mut ledger, PROJECT));
+        wait(&mut ledger, PROJECT, task, &[WaitsFor::Task(needed)]).unwrap();
+        ledger.set_task(PROJECT, needed, TaskState::Done, None, 5).unwrap();
+        ledger.wake_due(6).unwrap();
+        assert!(!build::is_project_unsettled(&ledger.connection, &pull(1)).unwrap(), "unread");
+        assert_eq!(told(&mut ledger, session, 7).len(), 1);
+        assert!(!build::is_project_unsettled(&ledger.connection, &pull(1)).unwrap(), "just read");
+    }
+
+    #[test]
+    fn work_that_is_removed_leaves_no_waits() {
+        let (_directory, mut ledger, _) = scene();
+        let task = add(&mut ledger, PROJECT);
+        wait(&mut ledger, PROJECT, task, &[WaitsFor::Other("legal".into())]).unwrap();
+        ledger.remove_work(BUILD, 4).unwrap();
+        ledger.remove_work(PROJECT, 4).unwrap();
+        let sql = "SELECT count(*) FROM task_waits JOIN tasks ON tasks.id = task WHERE work = ?1";
+        assert_eq!(ledger.connection.query_row(sql, [PROJECT], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        let all: i64 = ledger.connection.query_row("SELECT count(*) FROM task_waits", [], |row| row.get(0)).unwrap();
+        assert_eq!(all, 0);
+    }
+
+    #[test]
     fn task_whose_question_has_ended_is_told_once_after_the_turn() {
         for goes_on in [true, false] {
             let (_directory, mut ledger, session) = scene();
@@ -690,12 +746,17 @@ mod tests {
     }
 
     #[test]
-    fn update_asks_every_open_project_once_about_its_stopped_tasks() {
+    fn update_asks_every_open_work_once_about_its_stopped_tasks() {
         let (directory, mut ledger, _) = scene();
         let ended = ledger.add_project("Ended", "Goal", &[], Author::User, 1).unwrap();
-        for work in [PROJECT, ended, BUILD] {
+        let [begun, waiting] =
+            ["Begun", "New"].map(|name| ledger.add_build(name, "Goal", &[], Step::Qa, Author::User, 1).unwrap());
+        for work in [PROJECT, ended, BUILD, begun, waiting] {
             add(&mut ledger, work);
         }
+        let session = ledger.add_session(begun, std::path::Path::new("/w/begun"), 1).unwrap();
+        let task = ledger.board().unwrap().iter().find(|card| card.id == begun).unwrap().about.tasks[0].id;
+        ledger.start_task(session, task, 9, 2).unwrap();
         ledger.close_work(ended, 3).unwrap().unwrap();
         let sql = format!("UPDATE tasks SET state = 'stopped'; {UNDO} PRAGMA user_version = 52;");
         ledger.connection.execute_batch(&sql).unwrap();
@@ -704,13 +765,13 @@ mod tests {
             let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
             let works: Vec<i64> = ledger
                 .connection
-                .prepare("SELECT work FROM deliveries WHERE source_id LIKE 'waits-begin:%'")
+                .prepare("SELECT work FROM deliveries WHERE source_id LIKE 'waits-begin:%' ORDER BY work")
                 .unwrap()
                 .query_map([], |row| row.get(0))
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            assert_eq!(works, [PROJECT]);
+            assert_eq!(works, [PROJECT, begun]);
             assert_eq!(ledger.board().unwrap()[0].about.tasks[0].waits, []);
         }
     }

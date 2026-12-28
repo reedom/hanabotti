@@ -20,9 +20,9 @@ function dateText(date: string, now: number): string {
 function waitOf(awaited: Awaited, now: number): Wait {
   switch (awaited.kind) {
     case "task": {
-      const { id, title, is_own } = awaited;
+      const { id, title, is_in_build } = awaited;
       // The map of the build shows only the task that is picked.
-      return { name: `「${title ?? `作業 ${id}`}」`, href: `${is_own ? "" : `?pick=task:${id}`}#task-${id}`, rest: "の終わり" };
+      return { name: `「${title ?? `作業 ${id}`}」`, href: `${is_in_build ? `?pick=task:${id}` : ""}#task-${id}`, rest: "の終わり" };
     }
     case "pull":
       return { name: `PR ${awaited.repo.split("/")[1]}#${awaited.number}`, href: pullUrl(awaited), rest: NEXT_NAMES[awaited.next] };
@@ -40,3 +40,12 @@ export function waitsOf({ state, waits, is_released, ahead }: Task, now: number)
   if (state !== "stopped" || ahead !== null || (waits.length === 0 && !is_released)) return null;
   return waits.filter(({ is_over }) => !is_over).map(({ awaited }) => waitOf(awaited, now));
 }
+
+/** A digit or a letter keeps its distance from the words after it. */
+export const waitEnd = (waits: Wait[]) => {
+  const { name = "", rest = "" } = waits.at(-1) ?? {};
+  return `${/[!-~]$/.test(name + rest) ? " " : ""}を待っている`;
+};
+
+export const waitText = (waits: Wait[]) =>
+  waits.length === 0 ? "続きを始めるのを待っている" : waits.map(({ name, rest }) => name + rest).join("、") + waitEnd(waits);

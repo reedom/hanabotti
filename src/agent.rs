@@ -730,7 +730,7 @@ fn building(program: &str, project: Option<i64>, has_worktree: bool, services: S
     let waits = if has_project {
         ""
     } else {
-        "待つものがはっきりしているときは、stopped と一緒に \"waits_for\": [{\"pull\": \"OWNER/NAME#番号\"}] のように書くと、すべて済んだときに resume が来る（ほかに task、thread、date、other。書き方は「task set」の使い方に出る）。"
+        "始めた作業を stopped にするときは、何を待っているかを \"waits_for\": [{\"pull\": \"OWNER/NAME#番号\"}] のように必ず書く（ほかに {\"task\": 番号}、status の threads にある {\"thread\": 番号}、{\"date\": \"2027-01-07\"}、hanabotti には分からないものの {\"other\": \"短い言葉\"}）。すべて済むと resume が来る。待つものが無ければ、始めるか done にする。オーナーが使ったときにしか分からない確認だけが残る作業は、確かめていない点を note に書いて done にする。"
     };
     let unchanged = if has_project {
         "どの作業もファイルを変えず、PR が要らなかったときも、下の finish で終える。"

@@ -95,7 +95,7 @@ pub const USAGE: &str = "usage:
   hanabotti project phase spec|build|dev|qa
   hanabotti project ticket KEY-1 [--remove]   the ticket belongs to the work, or no longer does. Linear keeps it as it is
   hanabotti task add < JSON                   (title, state: waiting|stopped|running|done, note, tickets: [\"DEMO-1\"], question: NUMBER if waiting, waits_for if stopped, after: [TASK], paths: [\"src/api\"])
-                                              waits_for says what the task waits for, and a stopped task of a project needs it: [{\"task\": NUMBER},
+                                              waits_for says what the task waits for, and a stopped task needs it, except in the build of a project and before its start: [{\"task\": NUMBER},
                                               {\"pull\": \"OWNER/NAME#1\"}, {\"thread\": NUMBER in the status}, {\"date\": \"2027-01-07\"}, {\"other\": TEXT}].
                                               News arrives when all of them are over. Nobody but you can tell when other is
   hanabotti task start TASK                   only in a build, whose tasks run side by side
