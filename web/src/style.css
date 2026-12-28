@@ -1309,7 +1309,8 @@ summary {
 .alerts {
   position: fixed;
   z-index: 4;
-  inset: auto 0 0;
+  /* What lies at the right side would cover the buttons. */
+  inset: auto var(--beside, 0) 0 0;
   background: var(--page);
 }
 
@@ -1321,9 +1322,20 @@ summary {
 
 .alerts .hint {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
+}
+
+.alerts .hint > button:last-child {
+  margin-left: auto;
+}
+
+/* The right side covers the page here, and has a button that leads to a hint as well. */
+@media (max-width: 900px) {
+  .alerts {
+    z-index: 5;
+  }
 }
 
 .muted {

@@ -30,7 +30,7 @@ use crate::startup::quoted;
 use crate::terminal::{Presence, Terminal};
 
 pub const USAGE: &str =
-    "usage: hanabotti trial start [--terminal rex|orca|cmux] [--folder PATH] [--port PORT] [--fresh] [--no-app]
+    "usage: hanabotti trial start [--terminal rex|orca|cmux|tmux] [--folder PATH] [--port PORT] [--fresh] [--no-app]
        hanabotti trial stop [--closed]
 The first start needs --terminal and --folder. Later ones go on with what is there, and --fresh deletes it first.
 --closed says that you have closed the tabs yourself, for a terminal that cannot tell.";

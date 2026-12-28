@@ -11,7 +11,7 @@ use tokio::process::Command;
 
 use crate::rex::{find_prompt, read_mode, renamed, typed, without_spaces};
 use crate::startup::{self, Program};
-use crate::terminal::{Opened, Place, Presence, Screen, Spot, Tab, Terminal};
+use crate::terminal::{Opened, Place, Presence, Screen, Shown, Spot, Tab, Terminal};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How often to look whether the typed text has appeared.
@@ -293,13 +293,13 @@ impl Terminal for Cmux {
         bail!("the prompt holds other text as well, so nothing was submitted")
     }
 
-    async fn show(&self, block: &str) -> Result<Option<String>> {
+    async fn show(&self, block: &str) -> Result<Shown> {
         let surface = self.open_surface(block).await?;
         let output = Command::new("/usr/bin/open").args(["-a", "cmux"]).output().await?;
         if !output.status.success() {
             bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
         }
-        self.select(&surface).await.map(|()| None)
+        self.select(&surface).await.map(|()| Shown::Front)
     }
 
     async fn rename(&self, place: &str, earlier: &str, name: &str) -> Result<()> {

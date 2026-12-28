@@ -47,7 +47,7 @@ use crate::serve::now_ms;
 use crate::slack::socket::ConnectionState;
 use crate::store::{Item, Level, Source, Store};
 use crate::talks::{Span, TalkCount};
-use crate::terminal::{Screen, Terminal};
+use crate::terminal::{Screen, Shown, Terminal};
 use crate::timeline::Times;
 use crate::topics::{Topic, TopicRef};
 use crate::unapproved::Posted;
@@ -917,18 +917,10 @@ struct FocusRequest {
     work: i64,
 }
 
-/// What the user still has to do after the page opened something.
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-struct Opening {
-    /// The Rex session to select, because the app did not switch to it.
-    session: Option<String>,
-}
-
 async fn focus_agent(
     State(state): State<AppState>,
     Json(request): Json<FocusRequest>,
-) -> Result<Json<Opening>, ApiError> {
+) -> Result<Json<Shown>, ApiError> {
     let works = state.ledger.lock().expect("no panics while locked").board()?;
     let block = works.into_iter().find(|work| work.id == request.work).and_then(|work| work.session?.block);
     let command = block.as_deref().and_then(opener::parse_target);
@@ -937,14 +929,14 @@ async fn focus_agent(
     open_target(&command, &state).await
 }
 
-async fn open_target(command: &opener::OpenCommand, state: &AppState) -> Result<Json<Opening>, ApiError> {
+async fn open_target(command: &opener::OpenCommand, state: &AppState) -> Result<Json<Shown>, ApiError> {
     let Some(terminal) = &state.terminal else {
         return Err(ApiError(StatusCode::CONFLICT, "撮影用の hanabotti では開きません".to_string()));
     };
-    let session = opener::open(command, terminal)
+    let shown = opener::open(command, terminal)
         .await
         .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, format!("開けませんでした: {error:#}")))?;
-    Ok(Json(Opening { session }))
+    Ok(Json(shown))
 }
 
 #[derive(Deserialize)]
@@ -957,7 +949,7 @@ async fn finish_item(State(state): State<AppState>, Json(request): Json<ItemRequ
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn open_item(State(state): State<AppState>, Json(request): Json<ItemRequest>) -> Result<Json<Opening>, ApiError> {
+async fn open_item(State(state): State<AppState>, Json(request): Json<ItemRequest>) -> Result<Json<Shown>, ApiError> {
     let items = state.store.lock().expect("no panics while locked").items(true)?;
     let item = items.into_iter().find(|item| item.key == request.key);
     let item = item.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "項目が見つかりません".to_string()))?;

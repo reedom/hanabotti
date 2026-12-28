@@ -12,7 +12,7 @@ use tokio::process::Command;
 use crate::github::Gh;
 use crate::rex::{find_prompt, read_mode, without_spaces};
 use crate::startup::{self, Program, quoted};
-use crate::terminal::{Opened, Presence, Screen, Spot, Tab, Terminal};
+use crate::terminal::{Opened, Presence, Screen, Shown, Spot, Tab, Terminal};
 
 mod first_tab;
 
@@ -445,7 +445,7 @@ impl Terminal for Orca {
         bail!("the prompt holds other text as well, so nothing was submitted")
     }
 
-    async fn show(&self, block: &str) -> Result<Option<String>> {
+    async fn show(&self, block: &str) -> Result<Shown> {
         let pane = self.open_pane(block).await?;
         let output = Command::new("/usr/bin/open").args(["-a", "Orca"]).output().await?;
         if !output.status.success() {
@@ -455,7 +455,7 @@ impl Terminal for Orca {
         if answer["result"]["focus"]["navigated"] != true {
             bail!("Orca がタブを切り替えたと答えなかった。Orca の画面で確かめてください");
         }
-        Ok(None)
+        Ok(Shown::Front)
     }
 
     async fn rename(&self, _place: &str, _earlier: &str, _name: &str) -> Result<()> {
@@ -881,7 +881,7 @@ esac"#;
         eprintln!("went on in {new}");
 
         if std::env::var_os("HANABOTTI_TEST_SHOW").is_some() {
-            assert_eq!(orca.show(&new).await.unwrap(), None);
+            assert_eq!(orca.show(&new).await.unwrap(), Shown::Front);
             eprintln!("showed the tab");
         }
         until("answered", &orca, &new, Screen::Ready).await;

@@ -6,13 +6,15 @@ use anyhow::{Result, bail};
 use crate::cmux::{self, Cmux};
 use crate::orca::{self, Orca};
 use crate::rex::Rex;
-use crate::terminal::{Opened, Presence, Screen, Spot, Tab, Terminal};
+use crate::terminal::{Opened, Presence, Screen, Shown, Spot, Tab, Terminal};
+use crate::tmux::{self, Tmux};
 
 #[derive(Debug, Clone)]
 pub enum Chosen {
     Rex(Rex),
     Orca(Orca),
     Cmux(Cmux),
+    Tmux(Tmux),
 }
 
 impl Chosen {
@@ -22,6 +24,7 @@ impl Chosen {
             Chosen::Rex(_) => "Rex",
             Chosen::Orca(_) => "Orca",
             Chosen::Cmux(_) => "cmux",
+            Chosen::Tmux(_) => "tmux",
         }
     }
 
@@ -32,6 +35,7 @@ impl Chosen {
             Chosen::Rex(_) => read("REX_BLOCK"),
             Chosen::Orca(_) => read("ORCA_PANE_KEY").map(|key| orca::block_of(&key)),
             Chosen::Cmux(_) => read("CMUX_SURFACE_ID").map(|surface| cmux::block_of(&surface)),
+            Chosen::Tmux(tmux) => tmux.own_block(&read("TMUX")?, &read("TMUX_PANE")?),
         }
     }
 
@@ -50,6 +54,7 @@ macro_rules! on {
             Chosen::Rex($terminal) => $call,
             Chosen::Orca($terminal) => $call,
             Chosen::Cmux($terminal) => $call,
+            Chosen::Tmux($terminal) => $call,
         }
     };
 }
@@ -76,9 +81,10 @@ impl Terminal for Chosen {
 
     async fn has_place(&self, place: &str) -> Result<bool> {
         let is_own = match self {
-            Chosen::Rex(_) => !orca::is_place(place) && !cmux::is_id(place),
+            Chosen::Rex(_) => !orca::is_place(place) && !cmux::is_id(place) && !tmux::is_id(place),
             Chosen::Orca(_) => orca::is_place(place),
             Chosen::Cmux(_) => cmux::is_id(place),
+            Chosen::Tmux(_) => tmux::is_id(place),
         };
         if !is_own {
             return Ok(false);
@@ -111,7 +117,7 @@ impl Terminal for Chosen {
         on!(self, terminal => terminal.submit(block, text).await)
     }
 
-    async fn show(&self, block: &str) -> Result<Option<String>> {
+    async fn show(&self, block: &str) -> Result<Shown> {
         self.check(block)?;
         on!(self, terminal => terminal.show(block).await)
     }
@@ -123,15 +129,16 @@ impl Terminal for Chosen {
     fn workspaces(&self) -> Option<&Orca> {
         match self {
             Chosen::Orca(orca) => Some(orca),
-            Chosen::Rex(_) | Chosen::Cmux(_) => None,
+            Chosen::Rex(_) | Chosen::Cmux(_) | Chosen::Tmux(_) => None,
         }
     }
 
     fn owns(&self, block: &str) -> bool {
         match self {
-            Chosen::Rex(_) => !orca::is_block(block) && !cmux::is_id(block),
+            Chosen::Rex(_) => !orca::is_block(block) && !cmux::is_id(block) && !tmux::is_id(block),
             Chosen::Orca(_) => orca::is_block(block),
             Chosen::Cmux(_) => cmux::is_id(block),
+            Chosen::Tmux(_) => tmux::is_id(block),
         }
     }
 
@@ -146,13 +153,16 @@ mod tests {
     use crate::cmux::tests::{BLOCK as CMUX_BLOCK, fake_cmux};
     use crate::orca::tests::{BLOCK, fake_orca};
     use crate::rex::tests::{calls, fake_rex};
+    use crate::tmux::tests::{BLOCK as TMUX_BLOCK, PLACE as TMUX_PLACE, fake_tmux};
 
     #[tokio::test]
     async fn tab_of_another_terminal_is_unknown_and_not_touched() {
         let (rex_directory, rex) = fake_rex("exit 3");
         let (orca_directory, orca) = fake_orca("exit 1");
         let (cmux_directory, cmux) = fake_cmux("exit 1");
-        let (rex, orca, cmux) = (Chosen::Rex(rex), Chosen::Orca(orca), Chosen::Cmux(cmux));
+        let (tmux_directory, tmux) = fake_tmux("exit 1");
+        let (rex, orca) = (Chosen::Rex(rex), Chosen::Orca(orca));
+        let (cmux, tmux) = (Chosen::Cmux(cmux), Chosen::Tmux(tmux));
         for (chosen, foreign) in [
             (&rex, BLOCK),
             (&rex, CMUX_BLOCK),
@@ -160,6 +170,12 @@ mod tests {
             (&orca, CMUX_BLOCK),
             (&cmux, "block:1"),
             (&cmux, BLOCK),
+            (&rex, TMUX_BLOCK),
+            (&orca, TMUX_BLOCK),
+            (&cmux, TMUX_BLOCK),
+            (&tmux, "block:1"),
+            (&tmux, BLOCK),
+            (&tmux, CMUX_BLOCK),
         ] {
             assert_eq!(chosen.presence(foreign).await.unwrap(), Presence::Unknown);
             assert_eq!(chosen.find(foreign).await.unwrap(), None);
@@ -167,7 +183,8 @@ mod tests {
             assert!(chosen.submit(foreign, "hello").await.is_err());
             assert!(chosen.close(foreign).await.is_err());
         }
-        assert_eq!(calls(&rex_directory) + &calls(&orca_directory) + &calls(&cmux_directory), "");
+        assert_eq!(calls(&rex_directory) + &calls(&orca_directory), "");
+        assert_eq!(calls(&cmux_directory) + &calls(&tmux_directory), "");
     }
 
     #[tokio::test]
@@ -176,6 +193,7 @@ mod tests {
         let (_orca_directory, orca) = fake_orca("exit 1");
         let (rex, orca) = (Chosen::Rex(rex), Chosen::Orca(orca));
         assert!(!rex.has_place("orca").await.unwrap() && !rex.has_place("cmux:1").await.unwrap());
+        assert!(!rex.has_place(TMUX_PLACE).await.unwrap());
         assert_eq!(calls(&rex_directory), "");
         assert!(rex.has_place("session:1").await.unwrap());
         assert!(!orca.has_place("session:1").await.unwrap());
@@ -184,5 +202,12 @@ mod tests {
         let cmux = Chosen::Cmux(cmux);
         assert!(cmux.has_place("cmux:00000000-0000-0000-0000-000000000001").await.unwrap());
         assert!(!cmux.has_place("orca").await.unwrap() && !cmux.has_place("session:1").await.unwrap());
+        assert!(!cmux.has_place(TMUX_PLACE).await.unwrap());
+        let (tmux_directory, tmux) = fake_tmux("exit 1");
+        let tmux = Chosen::Tmux(tmux);
+        for foreign in ["orca", "session:1", "cmux:1"] {
+            assert!(!tmux.has_place(foreign).await.unwrap());
+        }
+        assert_eq!(calls(&tmux_directory), "");
     }
 }
