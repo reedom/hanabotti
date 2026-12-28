@@ -3,7 +3,7 @@ import type { CheckState } from "./generated/CheckState";
 import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { WorkCard } from "./generated/WorkCard";
-import { agentStateOf, ago, changeable, endOf, endOfAll, headline, isFinished, isSingle, linearUrl, mergeNote, pullLabels, pullUrl } from "./labels";
+import { agentStateOf, ago, changeable, endOf, endOfAll, headline, isFinished, isSingle, limitText, linearUrl, mergeNote, pullLabels, pullUrl, silenceOf } from "./labels";
 
 function pull(changes: Partial<PullCard>, ...states: CheckState[]): PullCard {
   return {
@@ -168,6 +168,24 @@ test.each([
   [{ is_unresponsive: false, is_idle: true }, "idle", "案件のエージェント: 待機中"],
   [{ is_unresponsive: false, is_idle: false, trust_folder: "/w/app" }, "asking", "案件のエージェント: フォルダの確認待ち"],
   [{ is_unresponsive: true, is_idle: true }, "silent", "案件のエージェント: 反応していない"],
+  [{ is_unresponsive: false, is_idle: true, limit: { goes_on_at: null, is_cancelled: true } }, "idle", "案件のエージェント: Claude の上限で止まっている（待つのを取り消した）"],
+  [{ is_unresponsive: true, is_idle: true, limit: { goes_on_at: null, is_cancelled: false } }, "silent", "案件のエージェント: Claude の上限で止まっている"],
 ])("agent of a project %#", (session, look, text) => {
   expect(agentStateOf({ about: { kind: "project" }, session } as unknown as WorkCard)).toEqual({ look, text });
+});
+
+describe("上限で止まったエージェント", () => {
+  const now = new Date(2026, 11, 26, 14, 0).getTime();
+  const at = (day: number, hour: number) => limitText({ goes_on_at: new Date(2026, 11, day, hour, 50).getTime(), is_cancelled: false }, now);
+  test("続ける予定の時刻を出し、日が違えば日付も出す", () => {
+    expect([at(26, 15), at(28, 9)]).toEqual(["Claude の上限で待っている（15:50 に続ける予定）", "Claude の上限で待っている（12/28 09:50 に続ける予定）"]);
+  });
+
+  test("反応していないとは言わない。起動できない理由は先に出す", () => {
+    const said = (session: object) => silenceOf({ session: { is_unresponsive: true, ...session } } as unknown as WorkCard, "エージェント");
+    const limit = { goes_on_at: null, is_cancelled: false };
+    expect(said({ limit })).toBe("エージェントが Claude の上限で止まっている");
+    expect(said({ limit, start_trouble: "no workspace" })).toBe("エージェントを起動できない: no workspace");
+    expect(said({ limit: null })).toBe("エージェントが反応していない");
+  });
 });

@@ -13,7 +13,7 @@ import type { Question } from "./generated/Question";
 import type { BoardBody } from "./generated/BoardBody";
 import type { Thread } from "./generated/Thread";
 import type { WorkCard } from "./generated/WorkCard";
-import { ago, endOfAll, silenceOf } from "./labels";
+import { ago, endOfAll } from "./labels";
 import { Linked } from "./Linked";
 import { matches, menuOf, pageIn } from "./pages";
 import { textOf } from "./pick";
@@ -31,6 +31,7 @@ import {
 } from "./projects";
 import { ticketsWithoutTask } from "./route";
 import { RouteMap } from "./RouteMap";
+import { Standstill } from "./Standstill";
 import { POSTED_TITLE, PostedList, ToldList } from "./ToldList";
 import { TaskList } from "./TaskList";
 import { TrustRequest } from "./TrustRequest";
@@ -160,7 +161,6 @@ export function Project({
   const page = pageIn(useSearch(), menu);
   const name = menu.find((entry) => entry.page === page)?.name;
   useArrival();
-  const isSilent = (one: WorkCard | undefined) => one?.session?.is_unresponsive ?? false;
   const hasMap = !ended && builder !== undefined && builder.about.tasks.length > 0;
   const wantedTask = numberIn(useHash(), "task");
   const ownTasks = ended ? allByState(about.tasks) : byState(about.tasks, now, wantedTask);
@@ -199,8 +199,8 @@ export function Project({
           {ended?.head}
           <TrustRequest work={work} onError={onError} />
           {build && <TrustRequest work={build} onError={onError} />}
-          {!isAlone && isSilent(work) && <p className="warning">{silenceOf(work, "エージェント")}</p>}
-          {builder && isSilent(builder) && <p className="warning">{silenceOf(builder, "実装のエージェント")}</p>}
+          {!isAlone && <Standstill work={work} agent="エージェント" />}
+          {builder && <Standstill work={builder} agent="実装のエージェント" />}
           <header>
             <h2>{name}</h2>
             {page === "build" && build && !ended && <AgentButton work={build} onError={onError} />}

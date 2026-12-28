@@ -801,6 +801,12 @@ mod tests {
         async fn screen(&self, _: &str) -> Result<Screen> {
             Ok(self.state().screen)
         }
+        async fn text(&self, _: &str) -> Result<String> {
+            Ok(String::new())
+        }
+        async fn press_escape(&self, _: &str) -> Result<()> {
+            bail!("nothing here opens the menu of a limit")
+        }
         async fn mode(&self, _: &str) -> Result<Option<String>> {
             Ok(self.state().mode.map(str::to_string))
         }

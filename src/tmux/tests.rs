@@ -433,3 +433,13 @@ while True:
             text += one
     draw()
 "#;
+
+#[tokio::test]
+async fn escape_goes_only_to_a_pane_that_takes_input() {
+    let (directory, tmux) = listing("12-34 %5 $1 @1 0 000 1");
+    assert!(tmux.text(BLOCK).await.unwrap().contains(RULE));
+    // This server runs no command, so the answer that it was sent never comes.
+    let _ = tmux.press_escape(BLOCK).await;
+    let calls = calls(&directory);
+    assert!(calls.contains("send-keys -t %5 Escape") && calls.contains(TAKES_INPUT), "{calls}");
+}

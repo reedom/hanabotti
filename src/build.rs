@@ -181,7 +181,7 @@ struct Waiting {
     work: i64,
     is_kept: bool,
     has_passed: bool,
-    /// Its agent is there and answers.
+    /// Its agent is there and answers, and no usage limit keeps it.
     is_reachable: bool,
     /// Tasks that it needs have not ended.
     is_early: bool,
@@ -191,7 +191,8 @@ struct Waiting {
 fn line(connection: &Connection) -> Result<Vec<Waiting>> {
     let mut statement = connection.prepare(&format!(
         "SELECT tasks.id, tasks.title, paths, tasks.work, kept_by IS NOT NULL, has_passed,
-             NOT ifnull(is_unresponsive, 0),
+             NOT ifnull(is_unresponsive, 0)
+                 AND NOT EXISTS (SELECT 1 FROM limit_waits WHERE session = sessions.id AND stopped_at IS NOT NULL),
              EXISTS (SELECT 1 FROM task_needs JOIN tasks AS needed ON needed.id = needs
                      WHERE task = tasks.id AND needed.state <> ?1), {SITE}
          FROM tasks LEFT JOIN sessions ON sessions.work = tasks.work AND ended_at IS NULL
@@ -2234,6 +2235,23 @@ pub(crate) mod tests {
         ledger.start_task(second.0, second.1, 1, 9).unwrap();
         end(&mut ledger, second.0, second.1);
         assert!(is_called(&mut ledger, first.0, 1), "a task has ended since");
+    }
+
+    #[test]
+    fn place_goes_on_when_the_agent_waits_for_the_end_of_a_limit() {
+        let (_directory, mut ledger, _, busy) = building();
+        let running = task(&mut ledger, busy, &[], &["a"]);
+        ledger.start_task(busy, running, 1, 3).unwrap();
+        let [first, second] = ["b", "c"].map(|path| {
+            let session = another(&mut ledger, path);
+            let one = task(&mut ledger, session, &[], &[path]);
+            assert!(ledger.start_task(session, one, 1, 3).is_err());
+            session
+        });
+        ledger.stop_at_limit(first, 4).unwrap();
+        end(&mut ledger, busy, running);
+        assert!(is_called(&mut ledger, second, 1));
+        assert!(!is_called(&mut ledger, first, 1));
     }
 
     #[test]

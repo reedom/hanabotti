@@ -177,7 +177,7 @@ function headlineOf(build: WorkCard, rows: Row[]): string {
   const now = () => {
     if (running !== null && running.length > 0) return `${running.length} 体が作業中`;
     if (session && running === null && (rows.some(({ mark }) => mark === "working") || !session.is_idle)) return "作業中（数は分からない）";
-    if (session && !session.is_idle && !session.is_unresponsive && !session.trust_folder) return "まとめ役が対応中";
+    if (session && !session.is_idle && !session.is_unresponsive && !session.limit && !session.trust_folder) return "まとめ役が対応中";
     return "いま動いているエージェントはいない";
   };
   return next > 0 ? `${now()}、次に ${next} 件` : now();
@@ -199,7 +199,7 @@ export function routeOf({ build, works, questions, limit, now }: { build: WorkCa
   const moving = groups.flatMap(({ stops }) => stops).filter(({ state }) => state !== "ended");
   const watched = moving.length === 1 && moving[0]?.state === "moving" ? moving[0] : null;
   const { session } = build;
-  const state = session?.trust_folder ? "asking" : session?.is_unresponsive ? "silent" : session?.is_idle ? "idle" : "busy";
+  const state = session?.trust_folder ? "asking" : session?.is_unresponsive ? "silent" : session?.is_idle || session?.limit ? "idle" : "busy";
   return {
     groups: [...groups.filter((group) => !isSettled(group)), ...fresh],
     folded: settled.slice(fresh.length),
@@ -207,7 +207,7 @@ export function routeOf({ build, works, questions, limit, now }: { build: WorkCa
     bays: baysOf(works, build, limit),
     line: ahead === null ? null : ahead === 0 ? "先頭で待っている" : `前に ${ahead} 件`,
     // While it answers, nobody knows what about.
-    boss: session && { state, at: state === "idle" && watched ? keyOf(watched.pull) : null },
+    boss: session && { state, at: state === "idle" && watched && !session.limit ? keyOf(watched.pull) : null },
     others: running.filter((one) => !tasks.some(({ id }) => id === one.task)).length,
   };
 }

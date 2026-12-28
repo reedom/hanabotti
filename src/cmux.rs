@@ -246,6 +246,16 @@ impl Terminal for Cmux {
         self.ready_surface(block).await.map(|(screen, _)| screen)
     }
 
+    async fn text(&self, block: &str) -> Result<String> {
+        self.read(&self.open_surface(block).await?).await
+    }
+
+    async fn press_escape(&self, block: &str) -> Result<()> {
+        let surface = self.open_surface(block).await?;
+        // Without force, cmux sends nothing to a dialog, and this key is only for one.
+        self.run(&["send-key", "--surface", &surface.id, "--force", "escape"]).await.map(|_| ())
+    }
+
     async fn mode(&self, block: &str) -> Result<Option<String>> {
         let surface = self.open_surface(block).await?;
         Ok(read_mode(&self.read(&surface).await?).map(str::to_string))
@@ -424,6 +434,17 @@ esac"#
             assert!(cmux.submit(BLOCK, "hello").await.is_err());
             assert!(!calls(&directory).contains("send"), "{state}");
         }
+    }
+
+    /// cmux sends keys to a dialog only when it is told to.
+    #[tokio::test]
+    async fn escape_goes_to_an_open_dialog() {
+        let (directory, cmux) = showing("Do you want to proceed?\n❯ 1. Yes\n", "dialog");
+        assert!(cmux.text(BLOCK).await.unwrap().contains("❯ 1. Yes"));
+        cmux.press_escape(BLOCK).await.unwrap();
+        let calls = calls(&directory);
+        let sent: Vec<&str> = calls.lines().filter(|call| call.starts_with("send")).collect();
+        assert_eq!(sent, ["send-key --surface 00000000-0000-0000-0000-000000000001 --force escape"]);
     }
 
     #[tokio::test]

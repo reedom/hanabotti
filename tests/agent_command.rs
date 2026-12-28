@@ -130,8 +130,8 @@ fn hooks_note_an_error_until_the_next_prompt() {
     assert_eq!(look(), (None, false), "a subagent failed");
     hook("fail", r#"{"hook_event_name":"StopFailure","error":"server_error"}"#);
     assert_eq!(look(), (Some("server_error".into()), false));
-    hook("fail", r#"{"hook_event_name":"StopFailure","error":"rate_limit"}"#);
-    assert_eq!(look(), (Some("rate_limit".into()), true));
+    hook("fail", r#"{"hook_event_name":"StopFailure","error":"billing_error"}"#);
+    assert_eq!(look(), (Some("billing_error".into()), true));
     hook("prompt", r#"{"hook_event_name":"UserPromptSubmit"}"#);
     assert_eq!(look(), (None, false));
     hook("fail", r#"{"hook_event_name":"StopFailure","error":"server_error"}"#);
@@ -286,4 +286,26 @@ fn guard_knows_the_concierge() {
     for session in [ordinary.as_str(), "99"] {
         assert!(String::from_utf8_lossy(&run("guard", &database, Some(session), call).stdout).contains("deny"));
     }
+}
+
+/// The status line of the agent itself tells when its window ends.
+#[test]
+fn limit_of_the_agent_is_known_from_its_status_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("test.db");
+    let session = unread(&database);
+    let goes_on = || {
+        let board = Ledger::open(&database).unwrap().board().unwrap();
+        board[0].session.as_ref().unwrap().limit.as_ref().map(|limit| limit.goes_on_at)
+    };
+    let window = r#"{"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":4000000000}}}"#;
+    assert!(run("status", &database, None, window).status.success());
+    assert!(run("status", &database, Some(&session), window).status.success());
+    let failure = r#"{"hook_event_name":"StopFailure","error":"rate_limit"}"#;
+    assert!(run("fail", &database, Some(&session), failure).status.success());
+    assert_eq!(goes_on(), Some(Some(4_000_000_300_000)));
+    let went_on = r#"{"hook_event_name":"Notification","notification_type":"quota_auto_resume_fired"}"#;
+    let output = run("went-on", &database, Some(&session), went_on);
+    assert!(output.status.success() && output.stdout.is_empty());
+    assert_eq!(goes_on(), None);
 }

@@ -4,8 +4,7 @@ import type { BoardBody } from "./generated/BoardBody";
 import type { Limit } from "./generated/Limit";
 import type { UsageBody } from "./generated/UsageBody";
 import type { Used } from "./generated/Used";
-import { ago } from "./labels";
-import { shortTime } from "./peers";
+import { ago, shortTime } from "./labels";
 import { amountText, homesOf, isHigh, KIND_NAMES, KINDS, type Kind, partName, running, shareText, startOfDay } from "./usage";
 
 /** Claude Code tells only about some windows, and about none before the first reply. */

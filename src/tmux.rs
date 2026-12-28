@@ -483,6 +483,16 @@ impl Terminal for Tmux {
         self.ready_pane(block).await.map(|(screen, _)| screen)
     }
 
+    async fn text(&self, block: &str) -> Result<String> {
+        let pane = self.open_pane(block).await?;
+        Ok(self.read(&pane).await?.0)
+    }
+
+    async fn press_escape(&self, block: &str) -> Result<()> {
+        let pane = self.open_pane(block).await?;
+        self.send(&pane, &format!("send-keys -t {} Escape", pane.pane)).await
+    }
+
     async fn mode(&self, block: &str) -> Result<Option<String>> {
         let pane = self.open_pane(block).await?;
         Ok(read_mode(&self.read(&pane).await?.0).map(str::to_string))

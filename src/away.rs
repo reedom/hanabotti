@@ -346,6 +346,8 @@ impl Ledger {
             if let Some(session) = card.session.as_ref().filter(|session| session.is_unresponsive) {
                 let what = if session.start_trouble.is_some() {
                     "エージェントを起動できない"
+                } else if session.limit.is_some() {
+                    "エージェントが Claude の利用の上限で止まっている"
                 } else {
                     "エージェントが反応していない"
                 };

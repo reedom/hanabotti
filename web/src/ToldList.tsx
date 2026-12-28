@@ -6,10 +6,10 @@ import { AgentFace } from "./Face";
 import type { BoardBody } from "./generated/BoardBody";
 import type { Told } from "./generated/Told";
 import type { WorkCard } from "./generated/WorkCard";
-import { silenceOf } from "./labels";
 import { Linked, LinkTo } from "./Linked";
 import { SentPictures } from "./PastedPictures";
 import { readState, senderOf, type Talks } from "./projects";
+import { Standstill } from "./Standstill";
 import { Quoted } from "./Talk";
 import { TrustRequest } from "./TrustRequest";
 
@@ -100,7 +100,7 @@ export function ToldPage({ work, talks, board, onError }: { work: WorkCard; talk
       <Bar href="/" back={<><Extra>一覧に</Extra>戻る</>} face={<AgentFace work={work} />} name={work.name} />
       <main>
         <TrustRequest work={work} onError={onError} />
-        {work.session?.is_unresponsive && <p className="warning">{silenceOf(work, "エージェント")}</p>}
+        <Standstill work={work} agent="エージェント" />
         {talks.posted.length > 0 && (
           <>
             <h2>{POSTED_TITLE}</h2>

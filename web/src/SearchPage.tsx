@@ -5,7 +5,7 @@ import { isInApp } from "./bridge";
 import type { BoardBody } from "./generated/BoardBody";
 import type { Hit } from "./generated/Hit";
 import type { Piece } from "./generated/Piece";
-import { shortTime } from "./peers";
+import { shortTime } from "./labels";
 import type { InstructionDraft } from "./pictures";
 import { type Choice, FOUND_NAMES, kindChoices, pageOf, searchFor, type Wanted, wantedIn, withRequest, workChoices } from "./search";
 import { timeOf } from "./ToldList";

@@ -3,7 +3,7 @@ import { AgentButton } from "./AgentButton";
 import { AwaySummary, ReadAway, usePresence } from "./AwaySummary";
 import { hintOf, type OnReport, type Report, useBoard, useExplained } from "./api";
 import type { WorkCard } from "./generated/WorkCard";
-import { headline, isFinished } from "./labels";
+import { headline, isFinished, stateNameOf } from "./labels";
 import { ClosedList, ClosedPage } from "./ClosedPage";
 import { CopiedCommand } from "./CopiedCommand";
 import { Project } from "./Project";
@@ -39,7 +39,7 @@ function Concierge({ work, told, onError }: { work: WorkCard | undefined; told: 
       <span>総合コンシェルジュ</span>
       {!work && <span className="muted">始めていない</span>}
       {work && <TrustRequest work={work} />}
-      {work?.session?.is_unresponsive && <span className="warning">反応していない</span>}
+      {(work?.session?.is_unresponsive || work?.session?.limit) && <span className={work.session.is_unresponsive ? "warning" : "muted"}>{stateNameOf(work.session)}</span>}
       {work && <ToldLink work={work} told={told} />}
       {work && <AgentButton work={work} onError={onError} />}
     </section>

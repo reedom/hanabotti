@@ -24,6 +24,7 @@ pub mod hold;
 pub mod hook;
 pub mod last_step;
 pub mod ledger;
+mod limit_waits;
 pub mod limits;
 pub mod linear;
 pub mod logins;

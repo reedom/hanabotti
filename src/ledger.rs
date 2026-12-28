@@ -17,6 +17,7 @@ use crate::documents;
 use crate::failures;
 use crate::history;
 use crate::last_step::{self, LastReason};
+use crate::limit_waits::{self, LimitWait};
 use crate::limits;
 use crate::linear;
 use crate::outbox;
@@ -249,6 +250,8 @@ pub struct WorkCard {
 pub struct SessionCard {
     pub block: Option<String>,
     pub is_unresponsive: bool,
+    /// None unless the usage limit of Claude stopped it.
+    pub limit: Option<LimitWait>,
     /// The workspace that Orca made for the work, by the name that its list shows.
     pub workspace: Option<String>,
     /// Why it could not begin. None once it has a tab, or when nobody knows.
@@ -431,7 +434,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 55;
+const SCHEMA_VERSION: i64 = 56;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -612,6 +615,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found < 55 {
         transaction.execute_batch(last_step::ALLOWED_CHANGES)?;
+    }
+    if found < 56 {
+        transaction.execute_batch(limit_waits::CHANGES)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1155,6 +1161,7 @@ impl Ledger {
             )
             .optional()?;
         let work = work.context("the agent has ended")?;
+        limit_waits::start_anew(&transaction, session)?;
         prepare_next(&transaction, work, session, now)?;
         // The next Claude Code reads everything anew, so what the last one was restarted for says nothing about it.
         transaction.execute("UPDATE resumptions SET tried = NULL WHERE session = ?1", [session])?;
@@ -1211,19 +1218,21 @@ impl Ledger {
     fn session_card(&self, work: i64) -> Result<Option<SessionCard>> {
         let subagents = subagents::running(&self.connection, work)?;
         let restart = resume::restart_of(&self.connection, work)?;
-        Ok(self
+        let card = self
             .connection
             .query_row(
                 "SELECT block, is_unresponsive, is_waiting OR is_interrupted, version,
-                     iif(trust IS NOT NULL, ifnull(workspaces.main, cwd), NULL), workspaces.title, workspaces.trouble
+                     iif(trust IS NOT NULL, ifnull(workspaces.main, cwd), NULL), workspaces.title, workspaces.trouble,
+                     sessions.id
                  FROM sessions LEFT JOIN claudes ON session = sessions.id
                      LEFT JOIN workspaces ON workspaces.work = sessions.work
                  WHERE sessions.work = ?1 AND ended_at IS NULL",
                 [work],
                 |row| {
-                    Ok(SessionCard {
+                    let card = SessionCard {
                         block: row.get(0)?,
                         is_unresponsive: row.get(1)?,
+                        limit: None,
                         is_idle: row.get(2)?,
                         subagents: subagents.clone(),
                         version: row.get(3)?,
@@ -1231,10 +1240,15 @@ impl Ledger {
                         workspace: row.get(5)?,
                         start_trouble: row.get(6)?,
                         restart,
-                    })
+                    };
+                    Ok((row.get(7)?, card))
                 },
             )
-            .optional()?)
+            .optional()?;
+        card.map(|(session, card)| {
+            Ok(SessionCard { limit: self.limit_wait_of(session, card.is_unresponsive)?, ..card })
+        })
+        .transpose()
     }
 
     fn pull_cards(&self, work: i64) -> Result<Vec<PullCard>> {

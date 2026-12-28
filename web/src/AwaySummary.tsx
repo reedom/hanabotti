@@ -6,7 +6,7 @@ import { isInFront } from "./front";
 import type { Away } from "./generated/Away";
 import type { AwayCard } from "./generated/AwayCard";
 import type { WorkCard } from "./generated/WorkCard";
-import { shortTime } from "./peers";
+import { shortTime } from "./labels";
 import { ASKS } from "./questions";
 
 /** An open window alone does not mean that the user is there, so this waits for something that they do. */

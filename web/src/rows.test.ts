@@ -13,9 +13,9 @@ const pull = (number: number, isFailing: boolean, ticket: string | null = null) 
 const question = (id: number, work: number, isFirst = false) =>
   ({ id, work, state: "open", title: `質問 ${id}`, shown_with: null, is_blocking: isFirst, action: isFirst ? {} : null }) as Question;
 
-type Parts = { tasks?: Task[]; threads?: Thread[]; pulls?: PullCard[]; isSilent?: boolean };
-const card = (id: number, about: object, { tasks = [], threads = [], pulls = [], isSilent = false }: Parts) =>
-  ({ id, name: `仕事 ${id}`, pulls, session: { block: "b", is_unresponsive: isSilent }, about: { phase: "spec", project: null, tasks, threads, ...about } }) as unknown as WorkCard;
+type Parts = { tasks?: Task[]; threads?: Thread[]; pulls?: PullCard[]; isSilent?: boolean; goesOnAt?: number };
+const card = (id: number, about: object, { tasks = [], threads = [], pulls = [], isSilent = false, goesOnAt }: Parts) =>
+  ({ id, name: `仕事 ${id}`, pulls, session: { block: "b", is_unresponsive: isSilent, limit: goesOnAt === undefined ? null : { goes_on_at: goesOnAt, is_cancelled: false } }, about: { phase: "spec", project: null, tasks, threads, ...about } }) as unknown as WorkCard;
 
 /** A project whose build has everything. */
 const rowWith = (parts: Parts, questions: Question[] = []) => {
@@ -24,7 +24,7 @@ const rowWith = (parts: Parts, questions: Question[] = []) => {
 };
 
 describe("いまの一言", () => {
-  const all: Required<Parts> = {
+  const all: Required<Omit<Parts, "goesOnAt">> = {
     tasks: [task(1, "running"), task(3, "running"), task(2, "running")],
     threads: [thread(1, "them"), thread(2, "me")],
     pulls: [pull(1, false), pull(2, true)],
@@ -62,6 +62,12 @@ describe("いまの一言", () => {
     expect(said({ pulls: [made], threads: [thread(1, "them")] })).toEqual(["", "PR 1 件が、作成まで完了。まだしていないこと: マージ"]);
     expect(said({ pulls: [made, pull(2, false)] })).toEqual(["", "PR 1 件のマージを待っている"]);
     expect(said({ tasks: [task(1, "stopped")] })).toBeNull();
+  });
+  test("上限で待っていることは、オーナーの番の後、ほかの進み具合より先に出す", () => {
+    const limited = { ...all, goesOnAt: new Date(2020, 0, 2, 15, 50).getTime() };
+    expect(said(limited, [question(4, 1)])).toEqual(["回答待ち", "質問 4"]);
+    expect(said({ ...limited, threads: [] })).toEqual(["", "実装のエージェントが Claude の上限で待っている（2020/1/2 15:50 に続ける予定）"]);
+    expect(rowWith({ ...limited, threads: [], pulls: [] })).toMatchObject({ rank: 3, now: { tone: null } });
   });
   test("答えた質問と、ほかの仕事の質問は出さない", () => {
     expect(said({}, [{ ...question(1, 1), state: "answered" }, question(2, 3)])).toBeNull();

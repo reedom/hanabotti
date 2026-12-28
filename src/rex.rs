@@ -238,6 +238,14 @@ impl Terminal for Rex {
         Ok(read_screen(&self.capture(block).await?))
     }
 
+    async fn text(&self, block: &str) -> Result<String> {
+        Ok(self.capture(block).await?.lines().map(plain).collect::<Vec<_>>().join("\n"))
+    }
+
+    async fn press_escape(&self, block: &str) -> Result<()> {
+        self.run(&["send-key", "-b", block, "escape"]).await.map(|_| ())
+    }
+
     async fn mode(&self, block: &str) -> Result<Option<String>> {
         Ok(read_mode(&self.capture(block).await?).map(str::to_string))
     }
@@ -387,6 +395,16 @@ pub(crate) mod tests {
         for (text, expected) in screens {
             assert_eq!(read_screen(text), expected, "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn escape_is_the_only_key_that_closes_a_dialog() {
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/screens/permission.vt");
+        let (directory, rex) = fake_rex(&format!("[ \"$1\" = capture ] && cat {fixture}; true"));
+        rex.press_escape("block:1").await.unwrap();
+        assert_eq!(calls(&directory), "send-key -b block:1 escape\n");
+        let text = rex.text("block:1").await.unwrap();
+        assert!(text.contains("❯ 1. Yes") && !text.contains('\x1b'), "{text}");
     }
 
     /// The user may take a suggestion over and write on.
