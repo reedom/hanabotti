@@ -16,6 +16,7 @@ final class PageWindows {
             self?.keeper.note()
         })
     private var isListClosed = false
+    private weak var lastKey: NSWindow?
     private var tabs: [String: (page: PageWindow, path: String)] = [:]
     private var firstPath: String?
     /// Documents that came while no window was in sight.
@@ -51,6 +52,12 @@ final class PageWindows {
         NotificationCenter.default.addObserver(
             forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.fillScreens() } }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let window = notification.object as? NSWindow
+            MainActor.assumeIsolated { self?.lastKey = window }
+        }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didDeminiaturizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.addWaiting() }
@@ -75,23 +82,29 @@ final class PageWindows {
     func tell(_ shown: Shown) {
         tell(shown) { [self] window in
             guard let window else { return show() }
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
+            // The terminal may just have come to the front, and macOS may then keep this app from becoming active.
+            window.orderFrontRegardless()
             NSApp.activate()
             return window
         }
     }
 
-    /// `bringToFront` gets the window in sight, if there is one, and returns the one that is in front then.
+    /// `bringToFront` gets the window that the user had open, if there is one, and returns the one that is in front then.
     func tell(_ shown: Shown, by bringToFront: (NSWindow?) -> NSWindow) {
         guard !shown.isInFront else { return }
-        let front = bringToFront(windowInSight)
+        let front = bringToFront(windowInUse)
         (tabs.values.map(\.page).first { $0.window === front } ?? main).tell(shown)
     }
 
-    private var windowInSight: NSWindow? {
-        let ours = [main.window] + tabs.values.map(\.page.window)
-        let front = NSApplication.shared.orderedWindows.first { $0.isVisible && ours.contains($0) }
-        return front?.tabGroup?.selectedWindow ?? front
+    private var windowInUse: NSWindow? {
+        guard isBack, !isListClosed || !tabs.isEmpty else { return nil }
+        let open = windows
+        let front = NSApplication.shared.orderedWindows.first { $0.isVisible && open.contains($0) }
+        if let front { return front.tabGroup?.selectedWindow ?? front }
+        // They are in the Dock, or the app is hidden.
+        return open.first { $0 === lastKey } ?? open.first.map { $0.tabGroup?.selectedWindow ?? $0 }
     }
 
     /// Builds the windows as they were, before any of them shows. A tab that joins later may end up in its own window.
