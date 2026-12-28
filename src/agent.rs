@@ -142,6 +142,8 @@ fn is_turn_over(input: &Value, program: &str) -> bool {
 /// Fixed, so that nothing from outside looks like a wish of the user.
 const GO_ON: &str =
     "hanabotti: 通信かサーバーの一時的なエラーで、途中で止まりました。止まったところから続けてください。";
+const GO_ON_AFTER_LIMIT: &str =
+    "hanabotti: Claude の利用の上限で、途中で止まりました。上限は戻りました。止まったところから続けてください。";
 /// Enough to know what was seen.
 const RESULT_LENGTH: usize = 200;
 /// The permission mode of an agent that starts for the first time.
@@ -1517,9 +1519,10 @@ async fn tend_one<T: Terminal>(terminal: &T, ledger: &Mutex<Ledger>, session: &S
             let is_told = unread.is_some() && lock().count_wake(session.id)?;
             if has_failed || is_told {
                 let news = format!("未読があります。「{} inbox」で読んでください。", program()?);
+                let go_on = if limit_over_at.is_some() { GO_ON_AFTER_LIMIT } else { GO_ON };
                 let text = match (has_failed, unread.is_some()) {
-                    (true, true) => format!("{GO_ON}{news}"),
-                    (true, false) => GO_ON.to_string(),
+                    (true, true) => format!("{go_on}{news}"),
+                    (true, false) => go_on.to_string(),
                     (false, _) => format!("hanabotti: {news}"),
                 };
                 return terminal.submit(block, &text).await;

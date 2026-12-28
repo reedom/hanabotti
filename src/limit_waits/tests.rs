@@ -112,7 +112,7 @@ fn resets_at(ledger: &Mutex<Ledger>, session: i64) -> Option<i64> {
 }
 
 fn is_go_on(sent: &[String]) -> bool {
-    matches!(sent, [text, enter] if text.contains("止まったところから続けてください") && enter.ends_with("enter"))
+    matches!(sent, [text, enter] if text.contains("上限は戻りました。止まったところから続けてください") && enter.ends_with("enter"))
 }
 
 #[tokio::test]
@@ -324,6 +324,12 @@ fn only_the_last_line_of_the_conversation_says_that_it_was_cancelled() {
         prompt("❯ Automatic continue cancelled, what is that?", ""),
         prompt("⏺ It says: Automatic continue cancelled", ""),
         "Automatic continue cancelled".to_string(),
+        // Nobody asked for these.
+        prompt("  Automatic continue cancelled · Claude Code exited during the wait, so the task will not resume", ""),
+        prompt(
+            "  Automatic continue cancelled · Claude Code relaunched during the wait, so the task will not resume",
+            "",
+        ),
     ] {
         assert!(!shows_cancelled(&text), "{text}");
     }

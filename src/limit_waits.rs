@@ -54,6 +54,8 @@ const MENU_TITLE: &str = "What do you want to do?";
 /// Other menus have the same title, and only this one offers to wait.
 const MENU_CHOICE: &str = "Wait here, then continue automatically";
 const CANCELLED: &str = "Automatic continue cancelled";
+/// What follows when the wait ended because Claude Code exited or relaunched. The user did not ask for that.
+const BY_ITSELF: &str = "Claude Code ";
 
 /// What the page shows about an agent that a limit stopped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -225,9 +227,14 @@ fn is_menu(text: &str) -> bool {
 fn shows_cancelled(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let is_mark = |letter: char| !letter.is_alphanumeric() && letter != '❯';
-    let Some(place) = lines.iter().rposition(|line| line.trim_start_matches(is_mark).starts_with(CANCELLED)) else {
+    let rest = |line: &str| line.trim_start_matches(is_mark).strip_prefix(CANCELLED).map(str::to_string);
+    let Some((place, rest)) = lines.iter().enumerate().rev().find_map(|(place, line)| Some((place, rest(line)?)))
+    else {
         return false;
     };
+    if rest.trim_start_matches(is_mark).starts_with(BY_ITSELF) {
+        return false;
+    }
     let below = &lines[place + 1..];
     // The prompt itself begins with the same sign, but has a rule above it.
     let end = below.iter().position(|line| is_rule(line)).unwrap_or(below.len());
