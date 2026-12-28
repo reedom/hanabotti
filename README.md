@@ -85,6 +85,7 @@ Slack と Linear は、無くても使えます。
 | 使い方と、細かい決まり | [hanabotti の使い方](docs/guide/manual.md) |
 | 仕組み | [hanabotti の作り](docs/architecture/README.md) |
 | 直し方、テスト | [開発](docs/development.md) |
+| 弱点の知らせ方 | [弱点の知らせ方](SECURITY.md) |
 
 ## ライセンス
 
