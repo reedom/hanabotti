@@ -370,6 +370,7 @@ mod tests {
             occurred_at: 1,
             unclassified: false,
             standing: None,
+            title_standing: None,
         };
         store.apply(&Action::Record(event), 1).unwrap();
         let store = Mutex::new(store);

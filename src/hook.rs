@@ -60,6 +60,7 @@ pub fn actions(input: &Value, context: &HookContext, now: i64) -> Vec<Action> {
             occurred_at: now,
             unclassified: false,
             standing: None,
+            title_standing: None,
         })
     };
     let resolve = |kind: Option<&str>| Action::ResolveItem {

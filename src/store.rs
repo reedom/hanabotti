@@ -47,6 +47,8 @@ pub struct NewEvent {
     pub unclassified: bool,
     /// None when agents may get it.
     pub standing: Option<Standing>,
+    /// The same for the title, which somebody else may have written. Agents get the event without it.
+    pub title_standing: Option<Standing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,8 @@ pub struct Item {
     pub unclassified: bool,
     /// Why no agent got one of its unresolved events.
     pub withheld: Option<Standing>,
+    /// Why no agent got the title.
+    pub withheld_title: Option<Standing>,
 }
 
 pub struct Store {
@@ -156,12 +160,13 @@ fn apply_in(connection: &Connection, action: &Action, now: i64) -> Result<()> {
             // A redelivered or edited message keeps resolved_at, so an item the user closed stays closed. It keeps
             // its standing, too, because GitHub was asked already, unless GitHub now says to hold it back.
             connection.execute(
-                "INSERT INTO events (source_id, item_key, source, level, kind, actor, title, summary, target, occurred_at, unclassified, text, standing)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                "INSERT INTO events (source_id, item_key, source, level, kind, actor, title, summary, target, occurred_at, unclassified, text, standing, title_standing)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT (source_id) DO UPDATE SET level = excluded.level, kind = excluded.kind, actor = excluded.actor,
                      title = excluded.title, summary = excluded.summary, target = excluded.target,
                      unclassified = excluded.unclassified, text = excluded.text,
-                     standing = iif(excluded.standing IN ('outsider', 'unknown'), excluded.standing, standing)",
+                     standing = iif(excluded.standing IN ('outsider', 'unknown'), excluded.standing, standing),
+                     title_standing = iif(excluded.title_standing IN ('outsider', 'unknown'), excluded.title_standing, title_standing)",
                 params![
                     event.source_id,
                     event.item_key,
@@ -175,7 +180,8 @@ fn apply_in(connection: &Connection, action: &Action, now: i64) -> Result<()> {
                     event.occurred_at,
                     event.unclassified,
                     event.text,
-                    event.standing.map(Standing::as_str)
+                    event.standing.map(Standing::as_str),
+                    event.title_standing.map(Standing::as_str)
                 ],
             )?;
         }
@@ -240,6 +246,7 @@ impl Store {
         connection.execute_batch(SCHEMA)?;
         add_column(&mut connection, "text", "TEXT NOT NULL DEFAULT ''")?;
         add_column(&mut connection, "standing", "TEXT")?;
+        add_column(&mut connection, "title_standing", "TEXT")?;
         Ok(Store { connection })
     }
 
@@ -280,7 +287,7 @@ impl Store {
                     min(standing) FILTER (WHERE resolved_at IS NULL AND standing <> 'unchecked') AS withheld
                 FROM events GROUP BY item_key)
              SELECT r.item_key, r.source, r.title, r.summary, r.actor, r.target, t.open_events, r.occurred_at,
-                t.attention_at, n.notified_at, r.unclassified, t.withheld
+                t.attention_at, n.notified_at, r.unclassified, t.withheld, nullif(r.title_standing, 'unchecked')
              FROM ranked r JOIN totals t USING (item_key) LEFT JOIN notifications n USING (item_key)
              WHERE r.position = 1 AND (?1 OR t.open_events > 0)
              ORDER BY r.occurred_at DESC, r.id DESC",
@@ -305,6 +312,7 @@ impl Store {
                 done: open_events == 0,
                 unclassified: row.get(10)?,
                 withheld: row.get::<_, Option<String>>(11)?.map(|text| Standing::parse(&text)).transpose()?,
+                withheld_title: row.get::<_, Option<String>>(12)?.map(|text| Standing::parse(&text)).transpose()?,
             });
         }
         Ok(items)
@@ -341,13 +349,17 @@ impl Store {
 
     /// What GitHub has to be asked about, the oldest first.
     pub fn unchecked(&self) -> Result<Vec<Unchecked>> {
-        let sql = "SELECT source_id, item_key, target, occurred_at FROM events WHERE standing = ?1 ORDER BY id";
+        let sql =
+            "SELECT source_id, item_key, target, occurred_at, ifnull(standing = ?1, 0), ifnull(title_standing = ?1, 0)
+                   FROM events WHERE standing = ?1 OR title_standing = ?1 ORDER BY id";
         let read = |row: &rusqlite::Row| {
             Ok(Unchecked {
                 source_id: row.get(0)?,
                 item_key: row.get(1)?,
                 target: row.get(2)?,
                 occurred_at: row.get(3)?,
+                is_author_open: row.get(4)?,
+                is_title_open: row.get(5)?,
             })
         };
         let mut statement = self.connection.prepare(sql)?;
@@ -420,6 +432,7 @@ mod tests {
             occurred_at: at,
             unclassified: false,
             standing: None,
+            title_standing: None,
         }
     }
 

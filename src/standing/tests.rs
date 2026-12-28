@@ -13,6 +13,7 @@ const SCRIPT: &str = r#"[ -f $D/down ] && { echo 'gh: Server Error (HTTP 502)' >
 case "$*" in
 *viewerPermission*) cat $D/access ;;
 *issueOrPullRequest*) cat $D/around ;;
+*/issues/1) cat $D/opened ;;
 */issues/comments/1) echo '{"user":{"login":"writer"}}' ;;
 */issues/comments/2) echo '{"user":{"login":"stranger"}}' ;;
 */pulls/comments/3) echo '{"user":{"login":"writer"}}' ;;
@@ -74,6 +75,7 @@ impl Machine {
             occurred_at: now(),
             unclassified: false,
             standing: Some(Standing::Unchecked),
+            title_standing: None,
         };
         self.store.lock().unwrap().apply(&Action::Record(event), now()).unwrap();
         self.ledger.lock().unwrap().route(&config(), now()).unwrap();
@@ -82,6 +84,19 @@ impl Machine {
     async fn check(&mut self, later: i64) {
         let Machine { github, store, ledger, waiting, .. } = self;
         check_all(github, store, ledger, &config(), waiting, now() + later).await.unwrap();
+    }
+
+    /// The app tells of a review request, whose title was written by this one.
+    fn ask_for_review(&self, target: &str, opened_by: &str) {
+        let opened = json!({ "user": { "login": opened_by } });
+        std::fs::write(self.directory.path().join("opened"), opened.to_string()).unwrap();
+        self.hear("");
+        let sql = "UPDATE events SET standing = NULL, title_standing = 'unchecked', target = ?1";
+        self.ledger.lock().unwrap().connection.execute(sql, [target]).unwrap();
+    }
+
+    fn withheld_title(&self) -> Option<Standing> {
+        self.store.lock().unwrap().items(false).unwrap()[0].withheld_title
     }
 
     fn standing(&self) -> Option<Standing> {
@@ -195,6 +210,28 @@ async fn without_a_comment_in_the_link_everybody_who_wrote_just_then_has_to_be_a
     }
 }
 
+#[tokio::test]
+async fn a_title_goes_only_if_whoever_opened_it_may_write() {
+    let (outsider, unknown) = (Some(Standing::Outsider), Some(Standing::Unknown));
+    let (link, discussion) = ("https://github.com/acme/app/pull/1", "https://github.com/acme/app/discussions/1");
+    for (is_private, permission, target, opened_by, expected) in [
+        (false, "ADMIN", link, "writer", None),
+        (false, "ADMIN", link, "stranger", outsider),
+        (false, "ADMIN", link, "ci[bot]", None),
+        (false, "READ", link, "writer", unknown),
+        (false, "ADMIN", discussion, "writer", unknown),
+        (true, "READ", link, "stranger", None),
+    ] {
+        let mut machine = Machine::new(is_private, permission);
+        machine.ask_for_review(target, opened_by);
+        assert_eq!((machine.withheld_title(), machine.is_checked()), (None, false));
+        machine.check(0).await;
+        assert_eq!((machine.withheld_title(), machine.is_checked()), (expected, true), "{opened_by} {target}");
+        // The event itself goes in any case.
+        assert_eq!((machine.standing(), machine.unread()), (None, 1), "{opened_by} {target}");
+    }
+}
+
 #[test]
 fn an_older_review_may_have_been_submitted_now() {
     let by_writer = json!({ "login": "writer", "__typename": "User" });
@@ -257,6 +294,8 @@ async fn reads_real_authors() {
             item_key: format!("github:{subject}"),
             target: target.into(),
             occurred_at: now_ms(),
+            is_author_open: true,
+            is_title_open: true,
         };
         println!("{target} {:?} {:?}", gh.authors_of(&event, &subject).await, gh.check(&event).await);
     }

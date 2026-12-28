@@ -64,7 +64,7 @@ fn review(id: u64, login: &str, state: &str, body: &str, at: &str, comments: Val
 }
 
 fn answer(kind: &str, fields: Value) -> Value {
-    let mut node = json!({ "__typename": kind, "title": "Add cart" });
+    let mut node = json!({ "__typename": kind, "title": "Add cart", "author": author("owner", "User") });
     node.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     json!({ "data": { "viewer": { "login": "owner" },
         "repository": { "nameWithOwner": "Acme/App", "isPrivate": true, "viewerPermission": "WRITE",
@@ -213,6 +213,8 @@ fn event_of(written: Written, author: &str, body: &str) -> Option<NewEvent> {
     let conversation = Conversation {
         subject: pull(1),
         title: "Add cart".into(),
+        title_standing: None,
+        author: "owner".into(),
         viewer: "Owner".into(),
         remarks: vec![remark(written, 7, author, body)],
     };
@@ -269,6 +271,7 @@ fn an_event_shows_who_what_and_where() {
         occurred_at: now() - 60_000,
         unclassified: false,
         standing: None,
+        title_standing: None,
     };
     assert_eq!(event, expected);
     let ids = [Written::Comment, Written::Review(Verdict::Commented)]
@@ -312,6 +315,27 @@ async fn in_a_public_repository_only_those_who_may_write_are_let_through() {
 }
 
 #[tokio::test]
+async fn a_title_is_let_through_like_the_words_of_whoever_opened_it() {
+    let (outsider, unknown) = (Some(Standing::Outsider), Some(Standing::Unknown));
+    for (permission, opened_by, expected) in [
+        ("ADMIN", "writer", None),
+        ("ADMIN", "stranger", outsider),
+        ("READ", "writer", unknown),
+        ("READ", "owner", None),
+    ] {
+        let mut answers = public(permission);
+        for (_, answer) in &mut answers {
+            answer["data"]["repository"]["issueOrPullRequest"]["author"] = author(opened_by, "User");
+        }
+        let (_directory, gh) = fake_gh(&format!("{PERMISSIONS}\n{BY_QUERY}"), &answers);
+        let conversation = gh.conversation(&pull(1), 0).await.unwrap();
+        assert_eq!(conversation.title_standing, expected, "{permission} {opened_by}");
+        let events = events(&conversation, &crate::config::tests::config());
+        assert!(events.iter().all(|event| event.title_standing == expected), "{permission} {opened_by}");
+    }
+}
+
+#[tokio::test]
 async fn without_the_right_to_ask_nobody_is_let_through() {
     let (directory, gh) = fake_gh(BY_QUERY, &public("READ"));
     let conversation = gh.conversation(&pull(1), 0).await.unwrap();
@@ -341,6 +365,8 @@ fn an_ai_reviewer_is_read_whatever_its_account_may_do() {
     let conversation = Conversation {
         subject: pull(1),
         title: "Add cart".into(),
+        title_standing: None,
+        author: "owner".into(),
         viewer: "owner".into(),
         remarks: vec![from("ai-reviewer"), from("stranger")],
     };

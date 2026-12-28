@@ -7,4 +7,8 @@ export type Item = { key: string, source: Source, level: Level, title: string, s
 /**
  * Why no agent got one of its unresolved events.
  */
-withheld: Standing | null, };
+withheld: Standing | null, 
+/**
+ * Why no agent got the title.
+ */
+withheld_title: Standing | null, };
