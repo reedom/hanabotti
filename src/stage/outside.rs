@@ -219,6 +219,8 @@ impl Comments for Github {
         Ok(Conversation {
             subject: subject.clone(),
             title: status.title,
+            title_standing: None,
+            author: "demo".into(),
             viewer: "demo".into(),
             remarks: new.map(|(_, remark)| remark.clone()).collect(),
         })

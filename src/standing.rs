@@ -78,17 +78,29 @@ impl Access {
     }
 }
 
-/// An event of the app in Slack, which does not say what its author may do.
+/// An event whose source does not say what those who wrote it and its title may do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unchecked {
     pub source_id: String,
     pub item_key: String,
     pub target: String,
     pub occurred_at: i64,
+    /// Whether its author still has to be checked, and that of its title.
+    pub is_author_open: bool,
+    pub is_title_open: bool,
+}
+
+/// What GitHub said. None where agents may read it, or where nobody asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Verdict {
+    pub standing: Option<Standing>,
+    pub title: Option<Standing>,
 }
 
 fn is_missing(error: &anyhow::Error) -> bool {
-    error.to_string().contains("(HTTP 404)")
+    let error = error.to_string();
+    // What was deleted is gone.
+    error.contains("(HTTP 404)") || error.contains("(HTTP 410)")
 }
 
 /// Where GitHub has the comment or review that a link names. None when the link names none that can be read.
@@ -173,6 +185,15 @@ impl Gh {
         Ok((!may_write).then_some(Standing::Outsider))
     }
 
+    /// None when an agent may read the title that the account chose. A bot may take it from the words of a stranger, and
+    /// GitHub does not tell what a bot may do.
+    pub(crate) async fn title_standing_of(&self, repo: &str, access: Access, author: &str) -> Result<Option<Standing>> {
+        if access != Access::Private && author.ends_with("[bot]") {
+            return Ok(Some(Standing::Unknown));
+        }
+        self.standing_of(repo, access, author).await
+    }
+
     async fn access_to(&self, repo: &str) -> Result<Access> {
         let (owner, name) = repo.split_once('/').context("a repository without an owner")?;
         let query = format!("query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{FIELDS}}}}}");
@@ -209,14 +230,41 @@ impl Gh {
         recent_authors(&data["repository"]["issueOrPullRequest"], event.occurred_at)
     }
 
-    async fn check(&self, event: &Unchecked) -> Result<Option<Standing>> {
+    async fn check(&self, event: &Unchecked) -> Result<Verdict> {
         let subject: PullKey = event.item_key.strip_prefix("github:").context("not from GitHub")?.parse()?;
         let access = self.access_to(&subject.repo).await?;
+        let mut verdict = Verdict::default();
         if access == Access::Private {
-            return Ok(None);
+            return Ok(verdict);
         }
+        if event.is_author_open {
+            verdict.standing = self.check_author(event, &subject, access).await?;
+        }
+        if event.is_title_open {
+            verdict.title = self.check_title(event, &subject, access).await?;
+        }
+        Ok(verdict)
+    }
+
+    /// Whoever opened it chose the title. Only those who may write can change that of somebody else.
+    async fn check_title(&self, event: &Unchecked, subject: &PullKey, access: Access) -> Result<Option<Standing>> {
+        if event.target.contains("/discussions/") {
+            return Ok(Some(Standing::Unknown));
+        }
+        // GitHub answers for pull requests here, too.
+        let answer = match self.run(&["api", &format!("repos/{}/issues/{}", subject.repo, subject.number)]).await {
+            Ok(answer) => answer,
+            Err(error) if is_missing(&error) => return Ok(Some(Standing::Unknown)),
+            Err(error) => return Err(error),
+        };
+        let answer: Value = serde_json::from_slice(&answer)?;
+        let Some(author) = answer["user"]["login"].as_str() else { return Ok(Some(Standing::Unknown)) };
+        self.title_standing_of(&subject.repo, access, author).await
+    }
+
+    async fn check_author(&self, event: &Unchecked, subject: &PullKey, access: Access) -> Result<Option<Standing>> {
         // The app named a person, so that a bot is not the one.
-        let mut authors = self.authors_of(event, &subject).await?;
+        let mut authors = self.authors_of(event, subject).await?;
         authors.retain(|author| !author.ends_with("[bot]"));
         if authors.is_empty() {
             return Ok(Some(Standing::Unknown));
@@ -247,8 +295,8 @@ async fn check_all(
             continue;
         }
         match github.check(&event).await {
-            Ok(standing) => {
-                ledger.lock().expect("no panics while locked").settle(config, &event.source_id, standing, now)?;
+            Ok(verdict) => {
+                ledger.lock().expect("no panics while locked").settle(config, &event.source_id, verdict, now)?;
             }
             Err(error) => {
                 eprintln!("github: could not check who wrote on {}, trying again: {error:#}", event.item_key);

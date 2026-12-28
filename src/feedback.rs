@@ -57,6 +57,10 @@ pub struct Conversation {
     /// The pull request or issue, with the repository as GitHub spells it.
     pub subject: PullKey,
     pub title: String,
+    /// None when agents may read the title.
+    pub title_standing: Option<Standing>,
+    /// Who opened it, and with that chose the title.
+    pub author: String,
     /// The login of the user of `gh`.
     pub viewer: String,
     pub remarks: Vec<Remark>,
@@ -145,6 +149,7 @@ pub fn events(conversation: &Conversation, config: &Config) -> Vec<NewEvent> {
             unclassified: false,
             // The rules for reviews by an AI do not depend on what its account may do.
             standing: remark.standing.filter(|_| !is_automated(&remark.author, config)),
+            title_standing: conversation.title_standing,
         })
     };
     conversation.remarks.iter().filter_map(event).collect()
@@ -314,7 +319,9 @@ impl Gh {
                  nodes{{{COMMENT} createdAt {AUTHOR}}}}}",
                 before_variable(&before)
             );
-            let fields = format!("__typename ... on Issue{{title {comments}}} ... on PullRequest{{title {comments}}}");
+            let fields = format!(
+                "__typename ... on Issue{{title {AUTHOR} {comments}}} ... on PullRequest{{title {AUTHOR} {comments}}}"
+            );
             let data = self.subject_page(subject, &fields, before.as_deref()).await?;
             let node = &data["repository"]["issueOrPullRequest"];
             let nodes = list(&node["comments"])?;
@@ -333,6 +340,8 @@ impl Gh {
                 let conversation = Conversation {
                     subject: PullKey { repo: repository.to_string(), number: subject.number },
                     title: text(node, "title")?.to_string(),
+                    title_standing: None,
+                    author: login(&node["author"])?,
                     viewer: text(&data["viewer"], "login")?.to_string(),
                     remarks,
                 };
@@ -406,6 +415,11 @@ impl Comments for Gh {
                 standings.insert(remark.author.clone(), standing);
             }
             remark.standing = standings[&remark.author];
+        }
+        // The user may take part where GitHub does not tell what they may do.
+        if conversation.author != conversation.viewer {
+            let Conversation { subject, author, .. } = &conversation;
+            conversation.title_standing = self.title_standing_of(&subject.repo, access, author).await?;
         }
         Ok(conversation)
     }

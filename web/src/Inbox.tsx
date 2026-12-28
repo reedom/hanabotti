@@ -16,6 +16,12 @@ const CONNECTIONS: Record<string, string> = {
   off: "Slack は使っていない",
 };
 
+const TITLE_STANDINGS: Record<Standing, string | null> = {
+  unchecked: null,
+  outsider: "リポジトリの外の人が付けた題",
+  unknown: "付けた人を確かめられない題",
+};
+
 /** Why no agent got one of the messages. */
 const STANDINGS: Record<Standing, string | null> = {
   unchecked: null,
@@ -43,6 +49,9 @@ function Items({ items, onDone, onError }: { items: Item[]; onDone: () => void; 
             <p>
               {item.title}
               {item.unclassified && <span className="tag">未分類</span>}
+              {item.withheld_title && TITLE_STANDINGS[item.withheld_title] && (
+                <span className="tag" title="エージェントには、題の代わりに番号とリンクを渡す">{TITLE_STANDINGS[item.withheld_title]}</span>
+              )}
               {item.withheld && STANDINGS[item.withheld] && (
                 <span className="tag" title="エージェントには渡していない">{STANDINGS[item.withheld]}</span>
               )}

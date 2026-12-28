@@ -1406,6 +1406,7 @@ mod tests {
                 occurred_at: 1_000,
                 unclassified: false,
                 standing: None,
+                title_standing: None,
             };
             self.state.store.lock().unwrap().apply(&Action::Record(event), 1_000).unwrap();
         }
@@ -1472,6 +1473,7 @@ mod tests {
             done,
             unclassified,
             withheld: None,
+            withheld_title: None,
         };
         let items = vec![
             item("info 1", Level::Info, false, false),

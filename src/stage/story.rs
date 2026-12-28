@@ -507,6 +507,7 @@ fn add_items(play: &mut Play, now: i64) -> Result<()> {
             occurred_at: now - age,
             unclassified: false,
             standing: None,
+            title_standing: None,
         };
         store.apply(&Action::Record(event), now)?;
     }

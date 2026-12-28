@@ -494,7 +494,8 @@ mod tests {
             self.asked.lock().unwrap().push(since_ms);
             let remarks = self.said.lock().unwrap().clone().context("offline")?;
             let (title, viewer) = ("Fix the label".to_string(), "owner".to_string());
-            Ok(Conversation { subject: subject.clone(), title, viewer, remarks })
+            let (subject, author) = (subject.clone(), viewer.clone());
+            Ok(Conversation { subject, title, title_standing: None, author, viewer, remarks })
         }
     }
 

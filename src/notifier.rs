@@ -117,6 +117,7 @@ mod tests {
             done: false,
             unclassified: false,
             withheld: None,
+            withheld_title: None,
         }
     }
 

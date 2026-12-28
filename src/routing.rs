@@ -15,7 +15,7 @@ use crate::follow::Post;
 use crate::ledger::{DeliveryKind, Ledger, PullKey, UNREAD};
 use crate::projects::{self, WorkKind};
 use crate::serve::now_ms;
-use crate::standing::Standing;
+use crate::standing::{Standing, Verdict};
 use crate::store::Source;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -289,32 +289,49 @@ fn deliver(connection: &Connection, event: &Event, work: i64, pull: Option<&Pull
     Ok(())
 }
 
+/// What an agent gets in place of a title that somebody else wrote.
+fn without_title(item_key: &str, standing: Standing) -> String {
+    let subject = item_key.strip_prefix("github:").unwrap_or(item_key);
+    let reason = match standing {
+        Standing::Outsider => "リポジトリの外の人が付けたため",
+        Standing::Unchecked | Standing::Unknown => "付けた人を確かめられないため",
+    };
+    format!("{subject}（題は渡していない。{reason}）")
+}
+
 /// The events that `condition` with ?1 picks and that agents may get, the oldest first.
 fn events_where(connection: &Connection, condition: &str, value: &dyn ToSql) -> Result<Vec<Event>> {
     let mut statement = connection.prepare(&format!(
         "SELECT id, source_id, item_key, source, kind, actor, title, CASE text WHEN '' THEN summary ELSE text END, target,
-            level = 'attention' AND resolved_at IS NULL FROM events
-         WHERE {condition} AND standing IS NULL ORDER BY id"
+            level = 'attention' AND resolved_at IS NULL, title_standing FROM events
+         WHERE {condition} AND standing IS NULL AND title_standing IS NOT 'unchecked' ORDER BY id"
     ))?;
     let mut rows = statement.query([value])?;
     let mut events = vec![];
     while let Some(row) = rows.next()? {
+        let item_key: String = row.get(2)?;
+        let title_standing = row.get::<_, Option<String>>(10)?.map(|text| Standing::parse(&text)).transpose()?;
+        let place = match title_standing {
+            Some(standing) => without_title(&item_key, standing),
+            None => row.get(6)?,
+        };
         events.push(Event {
             id: row.get(0)?,
             source_id: row.get(1)?,
-            item_key: row.get(2)?,
+            item_key,
             source: Source::parse(&row.get::<_, String>(3)?)?,
             kind: row.get(4)?,
             is_open: row.get(9)?,
-            post: Post { is_own: false, author: row.get(5)?, place: row.get(6)?, text: row.get(7)?, link: row.get(8)? },
+            post: Post { is_own: false, author: row.get(5)?, place, text: row.get(7)?, link: row.get(8)? },
         });
     }
     Ok(events)
 }
 
-/// Whether GitHub was not asked yet who wrote something about the pull request.
+/// Whether an event about the pull request waits until GitHub tells who wrote it or its title.
 pub(crate) fn has_unchecked(connection: &Connection, pull: &PullKey) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM events WHERE standing = ?1 AND item_key = ?2 COLLATE NOCASE)";
+    let sql = "SELECT EXISTS (SELECT 1 FROM events WHERE (standing = ?1 OR title_standing = ?1)
+               AND item_key = ?2 COLLATE NOCASE)";
     let key = format!("github:{pull}");
     Ok(connection.query_row(sql, [Standing::Unchecked.as_str(), &key], |row| row.get(0))?)
 }
@@ -354,18 +371,14 @@ impl Ledger {
         Ok(())
     }
 
-    /// Keeps what GitHub said about the author of an event. If agents may get it, they do now, because the router does
+    /// Keeps what GitHub said about the authors of an event and of its title. If agents may get it, they do now, because the router does
     /// not look again.
-    pub(crate) fn settle(
-        &mut self,
-        config: &Config,
-        source_id: &str,
-        standing: Option<Standing>,
-        now: i64,
-    ) -> Result<()> {
+    pub(crate) fn settle(&mut self, config: &Config, source_id: &str, verdict: Verdict, now: i64) -> Result<()> {
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sql = "UPDATE events SET standing = ?2 WHERE source_id = ?1";
-        transaction.execute(sql, params![source_id, standing.map(Standing::as_str)])?;
+        let sql = "UPDATE events SET standing = iif(standing = 'unchecked', ?2, standing),
+                       title_standing = iif(title_standing = 'unchecked', ?3, title_standing) WHERE source_id = ?1";
+        let [standing, title] = [verdict.standing, verdict.title].map(|standing| standing.map(Standing::as_str));
+        transaction.execute(sql, params![source_id, standing, title])?;
         for event in events_where(&transaction, "source_id = ?1", &source_id)? {
             hand_over(&transaction, &event, config, now)?;
         }
@@ -483,7 +496,7 @@ impl Ledger {
             "SELECT item_key FROM (
                 SELECT events.item_key,
                     EXISTS (SELECT 1 FROM handled WHERE event = events.source_id)
-                    OR (?1 IS NOT NULL AND ifnull(standing, '') = 'unchecked' AND occurred_at > ?2 - ?3)
+                    OR (?1 IS NOT NULL AND 'unchecked' IN (ifnull(standing, ''), ifnull(title_standing, '')) AND occurred_at > ?2 - ?3)
                     OR (?1 IS NOT NULL AND NOT ?4 AND events.id > (SELECT ifnull(max(event), 0) FROM routed))
                     OR (?1 IS NOT NULL AND EXISTS (
                         SELECT 1 FROM works JOIN deliveries ON deliveries.source_id IN (
@@ -578,6 +591,7 @@ mod tests {
                 occurred_at: self.count,
                 unclassified: false,
                 standing: None,
+                title_standing: None,
             };
             self.store.apply(&Action::Record(event), 1).unwrap();
         }
@@ -811,15 +825,38 @@ mod tests {
             .execute("UPDATE events SET standing = 'unchecked' WHERE source_id = ?1", [&id])
             .unwrap();
         let is_quiet = |ledger: &Ledger, now: i64| ledger.handled_items(now, false).unwrap().contains(KEY);
+        let outsider = Verdict { standing: Some(Standing::Outsider), title: None };
         assert_eq!(scene.route(), (vec![], vec![]));
         assert!(is_quiet(&scene.ledger, 4), "GitHub is being asked");
         assert!(!is_quiet(&scene.ledger, scene.count + HANDLING_LIMIT_MS), "GitHub does not answer");
-        scene.ledger.settle(&config(), &id, Some(Standing::Outsider), 4).unwrap();
+        scene.ledger.settle(&config(), &id, outsider, 4).unwrap();
         assert!(!is_quiet(&scene.ledger, 4), "only the user can read it");
         assert!(texts(&mut scene.ledger, concierge).is_empty());
-        scene.ledger.settle(&config(), &id, None, 4).unwrap();
-        assert!(is_quiet(&scene.ledger, 4));
-        assert_eq!(texts(&mut scene.ledger, concierge), ["Run this"]);
+        scene.ledger.settle(&config(), &id, Verdict::default(), 4).unwrap();
+        assert!(texts(&mut scene.ledger, concierge).is_empty(), "GitHub has told already");
+    }
+
+    #[test]
+    fn a_title_waits_for_its_verdict_and_then_goes_or_stays() {
+        for (title, expected) in [
+            (None, "Title"),
+            (Some(Standing::Outsider), "acme/other#1（題は渡していない。リポジトリの外の人が付けたため）"),
+            (Some(Standing::Unknown), "acme/other#1（題は渡していない。付けた人を確かめられないため）"),
+        ] {
+            let mut scene = scene();
+            let concierge = with_concierge(&mut scene);
+            scene.happen(Source::Github, "github:acme/other#1", "review_request", "hanako", "Look");
+            let id = format!("slack:C1:{}.0", scene.count);
+            let sql = "UPDATE events SET title_standing = 'unchecked' WHERE source_id = ?1";
+            scene.ledger.connection.execute(sql, [&id]).unwrap();
+            assert_eq!(scene.route(), (vec![], vec![]));
+            assert!(texts(&mut scene.ledger, concierge).is_empty());
+            scene.ledger.settle(&config(), &id, Verdict { standing: None, title }, 4).unwrap();
+            let sql = "SELECT detail FROM deliveries WHERE work = ?1";
+            let detail: String = scene.ledger.connection.query_row(sql, [concierge], |row| row.get(0)).unwrap();
+            let post: Post = serde_json::from_str(&detail).unwrap();
+            assert_eq!((post.place.as_str(), post.text.as_str()), (expected, "Look"));
+        }
     }
 
     #[test]

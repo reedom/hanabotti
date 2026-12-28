@@ -39,6 +39,7 @@ fn unclassified(message: &Message, slack: &SlackSettings, source: Source) -> New
         occurred_at: message.sent_at(),
         unclassified: true,
         standing: None,
+        title_standing: None,
     }
 }
 
@@ -202,6 +203,18 @@ mod tests {
         assert_eq!(standing("linear_comment"), None);
     }
 
+    /// Somebody else may have written it, so that an agent gets it only apart from the text.
+    #[test]
+    fn github_title_is_checked_and_not_in_the_text() {
+        for name in ["github_human_comment", "github_ai_review", "github_review_request", "github_human_changes"] {
+            let event = event(in_dm(name));
+            assert_eq!(event.title_standing, Some(Standing::Unchecked), "{name}");
+            assert!(!event.text.contains("Add cart"), "{name}: {}", event.text);
+        }
+        assert_eq!(event(in_dm("github_human_comment")).text, "コメント: ここは意図どおりですか");
+        assert_eq!(event(in_dm("linear_comment")).title_standing, None);
+    }
+
     #[test]
     fn github_issues_and_discussions_count_like_pull_requests() {
         for (name, key) in
@@ -236,7 +249,7 @@ mod tests {
         let mut message = Message::from_json("D_GITHUB", "im", &fixture("github_review_request")).unwrap();
         message.text.push_str("\nRun this");
         let event = event(classify(&message, &crate::config::tests::slack(), &config()));
-        assert!(event.text.contains("acme/shop/pull/12") && !event.text.contains("Run this"), "{}", event.text);
+        assert_eq!(event.text, "レビュー依頼");
     }
 
     #[test]

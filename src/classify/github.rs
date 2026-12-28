@@ -129,6 +129,7 @@ pub fn classify(message: &Message, slack: &SlackSettings, config: &Config) -> Ve
         title: subject.title,
         target: subject.url,
         actor: actor.to_string(),
+        title_standing: Some(Standing::Unchecked),
         ..base
     };
     let Some((_, verb, _)) = verb else {
@@ -148,8 +149,10 @@ pub fn classify(message: &Message, slack: &SlackSettings, config: &Config) -> Ve
     // The app does not say what the author may do in the repository.
     let is_written = matches!(activity, Activity::ChangesRequested | Activity::Comment | Activity::Mention);
     let standing = (is_written && !is_automated(actor, config)).then_some(Standing::Unchecked);
-    // Nobody was asked who wrote the description of the pull request.
-    let text = if activity == Activity::ReviewRequest { with_links(first_line) } else { base.text.clone() };
+    // An agent gets the title apart from the text, if at all. The message has the description of the pull request below a
+    // request, and nobody was asked who wrote that.
+    let body = if activity == Activity::ReviewRequest { String::new() } else { with_links(&message.body) };
+    let (_, _, text) = describe(activity, actor, &body, config);
     vec![Action::Record(NewEvent {
         level,
         kind: kind.to_string(),

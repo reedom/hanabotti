@@ -15,6 +15,7 @@ use crate::classify::{Activity, describe, is_ignored};
 use crate::github::Gh;
 use crate::ledger::{Ledger, PullKey};
 use crate::serve::now_ms;
+use crate::standing::Standing;
 use crate::store::{Action, NewEvent, Source};
 
 /// GitHub asks not to look at the notifications more often.
@@ -155,6 +156,8 @@ async fn look_for_requests(direct: &Direct<'_>, github: &Gh, ledger: &Mutex<Ledg
             occurred_at: request.at_ms,
             unclassified: false,
             standing: None,
+            // GitHub is asked once for each request, and not at every look.
+            title_standing: Some(Standing::Unchecked),
         });
     }
     direct.record(ledger, new, now)?;
