@@ -239,7 +239,8 @@ mod tests {
         ledger
             .connection
             .execute_batch(&format!(
-                "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {UNDO} PRAGMA user_version = 27;",
+                "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {UNDO} PRAGMA user_version = 27;",
+                crate::waits::UNDO,
                 crate::failures::UNDO,
                 crate::topics::UNDO,
                 crate::away::UNDO,

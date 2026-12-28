@@ -20,6 +20,7 @@ use crate::questions::{
 };
 use crate::reach::{ReachBy, ReachChange};
 use crate::store::{Action, Level, NewEvent, Source};
+use crate::waits::WaitsFor;
 
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
@@ -455,6 +456,7 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
     play.ledger().add_task(copies, &task("いまの送り方を調べる", TaskState::Done, None, None), start + HOUR)?;
     let wait = NewTask {
         note: "請求の担当に確かめる".into(),
+        waits_for: vec![WaitsFor::Other("請求の担当への確認".into())],
         ..task("控えを送る時刻を決める", TaskState::Stopped, Some("DEMO-21"), None)
     };
     let waiting = play.ledger().add_task(copies, &wait, start + 2 * HOUR)?;

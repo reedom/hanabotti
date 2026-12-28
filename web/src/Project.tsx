@@ -84,7 +84,7 @@ function ThreadRow({ thread, now }: { thread: Thread; now: number }) {
   const turn = TURNS[thread.turn];
   const due = thread.due === null || thread.turn === "done" ? null : dueLabel(thread.due, now);
   return (
-    <li data-part={`やり取り「${thread.title}」`}>
+    <li id={`thread-${thread.id}`} data-part={`やり取り「${thread.title}」`}>
       <p className="labels">
         <span className={thread.turn === "me" ? "waiting" : undefined} data-tone={thread.turn === "me" ? undefined : turn.tone}>
           {turn.text}

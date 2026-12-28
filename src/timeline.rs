@@ -135,7 +135,9 @@ mod tests {
         let (_directory, mut ledger, _, session) = building();
         let new = NewTask { title: "Sort".into(), paths: Some(vec![]), ..NewTask::default() };
         let task = ledger.add_task(2, &new, 10).unwrap();
-        ledger.add_task(1, &NewTask { title: "Decide".into(), ..NewTask::default() }, 11).unwrap();
+        ledger
+            .add_task(1, &NewTask { title: "Decide".into(), state: TaskState::Running, ..NewTask::default() }, 11)
+            .unwrap();
         ledger.start_task(session, task, 4, 20).unwrap();
         let new = NewPull { reach: Step::Qa, ..NewPull::new(pull(1), None) };
         ledger.add_build_pull(session, &new, "2999-01-01T00:00:00Z", &[], &[task]).unwrap();

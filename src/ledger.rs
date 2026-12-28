@@ -35,6 +35,7 @@ use crate::topics;
 use crate::trust;
 use crate::unapproved;
 use crate::usage;
+use crate::waits;
 use crate::workspace;
 
 /// Written as "owner/name#123".
@@ -415,7 +416,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 52;
+const SCHEMA_VERSION: i64 = 53;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -587,6 +588,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found < 52 {
         reach::migrate(&transaction)?;
+    }
+    if found < 53 {
+        waits::migrate(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1528,6 +1532,7 @@ pub(crate) mod tests {
         let old = connect(&path).unwrap();
         old.execute_batch(
             &[
+                waits::UNDO,
                 failures::UNDO,
                 topics::UNDO,
                 away::UNDO,
@@ -1593,6 +1598,7 @@ pub(crate) mod tests {
         let old = connect(&path).unwrap();
         old.execute_batch(
             &[
+                waits::UNDO,
                 failures::UNDO,
                 topics::UNDO,
                 away::UNDO,

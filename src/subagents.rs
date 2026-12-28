@@ -184,7 +184,7 @@ mod tests {
 
     use super::*;
     use crate::build::tests::building;
-    use crate::projects::NewTask;
+    use crate::projects::{NewTask, TaskState};
     use crate::purge::LIFETIME_MS;
 
     const PROJECT: i64 = 1;
@@ -331,7 +331,10 @@ mod tests {
     #[test]
     fn task_of_another_work_is_no_task() {
         let mut scene = scene();
-        let other = scene.ledger.add_task(PROJECT, &NewTask { title: "Ask".into(), ..NewTask::default() }, 1).unwrap();
+        let other = scene
+            .ledger
+            .add_task(PROJECT, &NewTask { title: "Ask".into(), state: TaskState::Running, ..NewTask::default() }, 1)
+            .unwrap();
         for number in [other, 99] {
             scene.launched(&format!("a{number}"), &format!("作業 {number}: x"), true);
         }

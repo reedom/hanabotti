@@ -102,7 +102,10 @@ pub(crate) fn close(connection: &Connection, work: i64, now: i64) -> Result<()> 
         "UPDATE tasks SET state = ?2, question = NULL, updated_at = ?3 WHERE work = ?1 AND state IN (?4, ?5)",
         params![work, TaskState::Stopped, now, TaskState::Running, TaskState::Waiting],
     )?;
-    connection.execute("UPDATE tasks SET place = NULL, kept_by = NULL, has_passed = 0 WHERE work = ?1", [work])?;
+    connection.execute(
+        "UPDATE tasks SET place = NULL, kept_by = NULL, has_passed = 0, is_released = 0 WHERE work = ?1",
+        [work],
+    )?;
     build::make_room(connection)?;
     routing::hand_back(connection, work, now)?;
     // They speak of a moment that is over when the work goes on.

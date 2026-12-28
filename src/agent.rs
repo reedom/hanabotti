@@ -434,7 +434,11 @@ fn handover(about: &About) -> String {
         } else {
             format!("。変える場所: {}", task.paths.join("、"))
         };
-        format!("作業 {}: {}（{state}{question}{after}{paths}）{}", task.id, task.title, task.note)
+        let waits: Vec<String> =
+            task.waits.iter().filter(|wait| !wait.is_over).map(|wait| wait.awaited.name()).collect();
+        let waits =
+            if waits.is_empty() { String::new() } else { format!("。待っているもの: {}", waits.join("、")) };
+        format!("作業 {}: {}（{state}{question}{waits}{after}{paths}）{}", task.id, task.title, task.note)
     });
     let threads = about.threads.iter().filter(|thread| thread.turn != Turn::Done).map(|thread| {
         let turn = if thread.turn == Turn::Me { "こちらの番" } else { "相手の番" };
@@ -543,7 +547,10 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
    - {news}
    - 案件の名前が決まりに合わなければ「{program} project name」に {{\"name\": \"\"}} を渡して直す。{NAMING}
    - 自分の作業は、あなたが自分で進めること（決める、調べる、確かめる、文書を直すなど）だけにする。実装に渡した作業は、渡した時点で done にし、note に「実装に渡した」と書く。実装の進み具合は写さない。画面には実装の作業が別に出るので、写しが古くなると、どちらが正しいか分からなくなる。
-   - 自分の作業は「{program} task add」に {{\"title\": \"\", \"state\": \"running\", \"note\": \"<いまの状況>\"}} を渡して足し、「{program} task set 番号」に {{\"state\": \"\", \"note\": \"\"}} を渡して直す。state は waiting、stopped、running、done のどれか。waiting はオーナーの答えを待つ状態で、\"question\": <答え待ちの{waited}の番号> も渡す。{blockers} の blocks に書いた作業は、渡さなくても waiting になる。質問が片付くと、自動で stopped になる。ほかの人や別の作業を待つなら stopped にする。
+   - 自分の作業は「{program} task add」に {{\"title\": \"\", \"state\": \"running\", \"note\": \"<いまの状況>\"}} を渡して足し、「{program} task set 番号」に {{\"state\": \"\", \"note\": \"\"}} を渡して直す。state は waiting、stopped、running、done のどれか。waiting はオーナーの答えを待つ状態で、\"question\": <答え待ちの{waited}の番号> も渡す。{blockers} の blocks に書いた作業は、渡さなくても waiting になる。質問が片付くと、自動で stopped になるので、答えを読んだターンの中で続きを始めるか、次に待つものを書く。
+   - ほかの人や別の作業を待つなら stopped にし、何を待つかを \"waits_for\" に必ず書く。書けるのは、{{\"task\": <自分か実装の作業の番号>}}、{{\"pull\": \"OWNER/NAME#番号\"}}、{{\"thread\": <status の threads にある番号>}}（相手の返事）、{{\"date\": \"2027-01-07\"}}、{{\"other\": \"<hanabotti には分からないもの。「経理の締め」のように、「を待っている」の前に置ける短い言葉>\"}} で、いくつでも並べられる。書いたものがすべて済むと resume が来る。other を含む作業は、hanabotti には済んだことが分からないので、自分で見直す。
+   - 待つものが無い作業は、始めて running にするか、done にする。オーナーが使ったときにしか分からない確認だけが残る作業は、待たずに、確かめていない点を note に書いて done にする。
+   - pull の無い resume は、自分の作業についての知らせ。reason を読み、その作業を見直して task set で直す。
    - 決まったことは「{program} note add」に {{\"kind\": \"decision\", \"text\": \"<決めたこと>\", \"reason\": \"<理由>\"}} を渡して残す。見送った案は kind を rejected、次のエージェントに要ることは memory にする。古くなった記録は「{program} note remove 番号」で消す。番号は「{program} status」で分かる。エージェントが替わると、残るのはこの記録だけ。{talks}
    - {searching}
 3. 判断が要るときは「{program} ask」で聞く。同じ種類の論点は、1 つの表にまとめて聞く。{asking}
@@ -720,6 +727,11 @@ fn building(program: &str, project: Option<i64>, has_worktree: bool, services: S
     } else {
         "1 つの作業で済むなら、分けずに、専用の worktree で自分で進めてよい。その場合も task add と task start は実行する。"
     };
+    let waits = if has_project {
+        ""
+    } else {
+        "待つものがはっきりしているときは、stopped と一緒に \"waits_for\": [{\"pull\": \"OWNER/NAME#番号\"}] のように書くと、すべて済んだときに resume が来る（ほかに task、thread、date、other。書き方は「task set」の使い方に出る）。"
+    };
     let unchanged = if has_project {
         "どの作業もファイルを変えず、PR が要らなかったときも、下の finish で終える。"
     } else {
@@ -743,7 +755,7 @@ fn building(program: &str, project: Option<i64>, has_worktree: bool, services: S
    - 始めるときは、必ず先に「{program} task start 番号」を実行する。断られたら始めない。上限か、触るファイルの重なりで断られた作業は、断られた順の列に並ぶ。繰り返し試さず、ほかにすることが無ければターンを終えて待つ。番が来ると、枠を取ったうえで resume が来るので、そのターンの中で必ず task start を実行する。始めずにターンを終えると、列の最後に回り、ほかの作業が終わるまで次の知らせは来ない。後で始められるようになったら、知らせを待たずに自分で task start を実行する。先に終わる作業（after）が理由なら、それが終わってから実行する。始められる作業が複数あれば、同時に始める。
    - 進行中の作業も、状況が変わったら（PR を出した、CI を待っている、枠を待っていた作業が始まったなど）、「{program} task set 番号」に {{\"state\": \"running\", \"note\": \"<いまの状況>\"}} を渡して一言を直す。画面に出るので、古いまま残さない。枠は手放さない。止まっている作業は、これでは始められない。
    - 始めた作業は、Agent ツールでサブエージェントに裏で任せる。description の先頭に作業の番号を書く（例「作業 12: 一覧の画面を作る」）。画面で、その作業を進めているサブエージェントとして出る。番号の無いものは、どの作業か分からないまま数にだけ入る。それぞれ別の worktree で作業させ、目的、決まったこと、変える場所、検査の方法を渡す。サブエージェントには、コミットまでを頼む。push、PR の作成、hanabotti の命令、paths の外の変更はさせず、必要になったら報告させる。
-   - 終わったら差分を自分で読み、PR のブランチ（PR を作らない仕事では、作業用のブランチ）に取り込んで検査する。それから「{program} task set 番号」に {{\"state\": \"done\", \"note\": \"<結果>\"}} を渡す。止めたときは stopped にする。waiting はオーナーの答えを待つ状態で、\"question\": <答え待ちの{waited}の番号> も渡す。{blockers} の blocks に書いた作業は、渡さなくても waiting になる。質問が片付くと、自動で stopped になる。ほかの作業を待つなら、stopped のまま、task add のときの after で示す。ファイルを何も変えずに終わったら \"is_unchanged\": true も渡す。{unchanged}続きの作業があるなら、先に task add で足してから done にする。
+   - 終わったら差分を自分で読み、PR のブランチ（PR を作らない仕事では、作業用のブランチ）に取り込んで検査する。それから「{program} task set 番号」に {{\"state\": \"done\", \"note\": \"<結果>\"}} を渡す。止めたときは stopped にする。waiting はオーナーの答えを待つ状態で、\"question\": <答え待ちの{waited}の番号> も渡す。{blockers} の blocks に書いた作業は、渡さなくても waiting になる。質問が片付くと、自動で stopped になる。ほかの作業を待つなら、stopped のまま、task add のときの after で示す。{waits}ファイルを何も変えずに終わったら \"is_unchanged\": true も渡す。{unchanged}続きの作業があるなら、先に task add で足してから done にする。
    - PR ができるまでは、pr set の代わりに作業の note を書き直し、質問は --stops を付けずに「{program} ask」で聞く。
    - pull の無い resume は、作業についての知らせ。reason を読み、「{program} status」の tasks を見て、始められる作業を始める。長く「進んでいる」作業を聞かれたら、サブエージェントが動いているかを確かめ、終わっていれば task set で直す。
    - 「止まっている」作業は、前のエージェントが途中で終わったものかもしれない。worktree とブランチに残った変更を確かめてから続ける。
@@ -2915,7 +2927,9 @@ mod tests {
         ledger.add_note(1, NoteKind::Decision, "72 hours", "Support asked", 2).unwrap();
         ledger.add_note(1, NoteKind::Rejected, "24 hours", "Too short", 2).unwrap();
         ledger.add_note(1, NoteKind::Memory, "The list is slow", "", 2).unwrap();
-        ledger.add_task(1, &NewTask { title: "Ask legal".into(), ..NewTask::default() }, 2).unwrap();
+        ledger
+            .add_task(1, &NewTask { title: "Ask legal".into(), state: TaskState::Running, ..NewTask::default() }, 2)
+            .unwrap();
         let paths = Some(vec!["src/api".into()]);
         let first =
             ledger.add_task(build, &NewTask { title: "Export".into(), paths, ..NewTask::default() }, 2).unwrap();

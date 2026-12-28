@@ -481,7 +481,11 @@ mod tests {
         let path = ledger.connection.path().unwrap().to_string();
         ledger
             .connection
-            .execute_batch(&format!("{} {UNDO} PRAGMA user_version = 43;", crate::failures::UNDO))
+            .execute_batch(&format!(
+                "{} {} {UNDO} PRAGMA user_version = 43;",
+                crate::waits::UNDO,
+                crate::failures::UNDO
+            ))
             .unwrap();
         drop(ledger);
         let mut ledger = Ledger::open(std::path::Path::new(&path)).unwrap();

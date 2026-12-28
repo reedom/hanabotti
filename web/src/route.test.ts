@@ -9,7 +9,7 @@ import { heightsOf, rangeText, routeOf, stopOf, ticketsWithoutTask } from "./rou
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60_000;
 
-const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `作業${id}`, note: "", state: "stopped", after: [], tickets: [], pulls: [], question: null, reach: null, paths: [], ahead: null, is_called: false, updated_at: NOW, ...more });
+const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `作業${id}`, note: "", state: "stopped", after: [], tickets: [], pulls: [], question: null, waits: [], is_released: false, reach: null, paths: [], ahead: null, is_called: false, updated_at: NOW, ...more });
 
 const pull = (number: number, more: Partial<PullCard> = {}): PullCard => ({
   repo: "a/b", number, ticket: null, title: `PR ${number}`, state: "open", checks: [{ name: "test", state: "running", url: "" }], is_conflicting: false, review: null, doing: "", doing_at: null,

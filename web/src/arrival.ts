@@ -27,7 +27,7 @@ export function useArrival(rows: unknown = null) {
   const hash = useHash();
   const reached = useRef<string | null>(null);
   useEffect(() => {
-    if (reached.current === hash || !/^#(note|task|ticket|told)-/.test(hash)) return;
+    if (reached.current === hash || !/^#(note|task|thread|ticket|told)-/.test(hash)) return;
     // A task with a ticket has no row of its own. The map shows it as chosen.
     const element = document.getElementById(decodeURIComponent(hash.slice(1))) ?? document.querySelector<HTMLElement>(".page-body [data-picked=true]");
     if (!element) return;

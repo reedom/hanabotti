@@ -24,7 +24,7 @@ use crate::linear::{self, AddedDocument, DocumentPlace, LinearError, WantedField
 use crate::logins::{self, Logins};
 use crate::moving::{self, Look};
 use crate::outbox::{self, Draft, NewTicket, Parent, SendState, Service};
-use crate::projects::{NewTask, NoteKind, Phase, Spot, Talk, TaskState, Turn, WorkKind};
+use crate::projects::{NewTask, NoteKind, Phase, Spot, Talk, TaskChange, TaskState, Turn, WorkKind};
 use crate::questions::{
     ACTION_DONE, ACTION_REFUSED, Answer, AnsweredBy, Author, Blocks, BuildPlan, Choice, Depth, NONE_CHOSEN,
     NewQuestion, Panel, Prompt, QuestionKind, QuestionState, UserAction, about_build, about_lesson, from_word,
@@ -40,6 +40,7 @@ use crate::slack::api::{Place, SlackApi};
 use crate::terminal::Terminal;
 use crate::threads::{self, CommentLink, Response};
 use crate::unapproved;
+use crate::waits::WaitsFor;
 use crate::without_ci::{self, Permission};
 use crate::workspace;
 
@@ -93,9 +94,12 @@ pub const USAGE: &str = "usage:
                                               Also for a work without a project, but not in a build
   hanabotti project phase spec|build|dev|qa
   hanabotti project ticket KEY-1 [--remove]   the ticket belongs to the work, or no longer does. Linear keeps it as it is
-  hanabotti task add < JSON                   (title, state: waiting|stopped|running|done, note, tickets: [\"DEMO-1\"], question: NUMBER if waiting, after: [TASK], paths: [\"src/api\"])
+  hanabotti task add < JSON                   (title, state: waiting|stopped|running|done, note, tickets: [\"DEMO-1\"], question: NUMBER if waiting, waits_for if stopped, after: [TASK], paths: [\"src/api\"])
+                                              waits_for says what the task waits for, and a stopped task of a project needs it: [{\"task\": NUMBER},
+                                              {\"pull\": \"OWNER/NAME#1\"}, {\"thread\": NUMBER in the status}, {\"date\": \"2027-01-07\"}, {\"other\": TEXT}].
+                                              News arrives when all of them are over. Nobody but you can tell when other is
   hanabotti task start TASK                   only in a build, whose tasks run side by side
-  hanabotti task set TASK < JSON              (state, note, tickets: [\"DEMO-1\"] instead of the earlier ones, question: NUMBER if waiting, is_unchanged: true if a done task changed no file)
+  hanabotti task set TASK < JSON              (state, note, tickets: [\"DEMO-1\"] instead of the earlier ones, question: NUMBER if waiting, waits_for if stopped, is_unchanged: true if a done task changed no file)
   hanabotti note add < JSON                   (kind: decision|rejected|memory, text, reason)
   hanabotti note remove NOTE
   hanabotti thread set MESSAGE-LINK < JSON    (title, turn: me|them|done, next, due: 2026-12-25)
@@ -680,6 +684,8 @@ struct TaskInput {
     /// Agents that started before `tickets` still know it.
     ticket: Option<String>,
     question: Option<i64>,
+    #[serde(default)]
+    waits_for: Vec<WaitsFor>,
     paths: Option<Vec<String>>,
 }
 
@@ -720,6 +726,9 @@ struct TaskChangeInput {
     ticket: Option<String>,
     /// Goes with the state `waiting`.
     question: Option<i64>,
+    /// Goes with the state `stopped`.
+    #[serde(default)]
+    waits_for: Vec<WaitsFor>,
     /// The task ended without a change to any file.
     #[serde(default)]
     is_unchanged: bool,
@@ -1385,32 +1394,29 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
         Change::Ticket(key) => ledger.link_ticket(records, &key)?,
         Change::RemoveTicket(key) => ledger.unlink_ticket(records, &key)?,
         Change::AddTask => {
-            let TaskInput { title, state, note, after, tickets, ticket, question, paths } = read_input()?;
+            let TaskInput { title, state, note, after, tickets, ticket, question, waits_for, paths } = read_input()?;
             let tickets = task_tickets(tickets, ticket)?.unwrap_or_default();
             require("title", &title)?;
             if paths.iter().flatten().any(|path| path.trim().is_empty() || path.contains(['*', '?'])) {
                 bail!("paths names folders and files, without wildcards");
             }
-            return Ok(
-                json!({ "task": ledger.add_task(work, &NewTask { title, note, state, after, tickets, question, paths }, now)? }),
-            );
+            let new = NewTask { title, note, state, after, tickets, question, waits_for, paths };
+            return Ok(json!({ "task": ledger.add_task(work, &new, now)? }));
         }
         Change::SetTask { task } => {
-            let TaskChangeInput { state, note, tickets, ticket, question, is_unchanged } = read_input()?;
-            if let Some(tickets) = task_tickets(tickets, ticket)? {
-                ledger.set_task_tickets(work, task, &tickets)?;
+            let TaskChangeInput { state, note, tickets, ticket, question, waits_for, is_unchanged } = read_input()?;
+            let tickets = task_tickets(tickets, ticket)?;
+            if question.is_some() && state != TaskState::Waiting {
+                bail!("question goes with the state waiting");
             }
-            if let Some(question) = question {
-                if state != TaskState::Waiting || is_unchanged {
-                    bail!("question goes with the state waiting");
-                }
-                ledger.wait_for_answer(work, task, question, note.as_deref(), now)?;
-            } else if !is_unchanged {
-                ledger.set_task(work, task, state, note.as_deref(), now)?;
-            } else if state == TaskState::Done {
-                ledger.finish_unchanged(work, task, note.as_deref(), now)?;
-            } else {
+            if is_unchanged && state != TaskState::Done {
                 bail!("is_unchanged goes with the state done");
+            }
+            let (note, tickets) = (note.as_deref(), tickets.as_deref());
+            let change = TaskChange { state, question, note, waits_for: &waits_for, tickets };
+            ledger.change_task(work, task, &change, now)?;
+            if is_unchanged {
+                ledger.finish_unchanged(work, task, None, now)?;
             }
         }
         Change::AddNote => {

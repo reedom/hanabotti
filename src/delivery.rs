@@ -16,6 +16,7 @@ use crate::questions::{self, Choice, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, Prom
 use crate::reach::ReachChange;
 use crate::reach::{self, ReachBy};
 use crate::routing;
+use crate::waits;
 use crate::without_ci::Permission;
 
 /// GitHub may show a merge a moment after it said so.
@@ -742,23 +743,27 @@ pub(crate) fn unsettled_pull(connection: &Connection, work: i64) -> Result<Optio
 /// Whether every pull request of the work was closed or is at the end of its reach. One that hanabotti does not merge
 /// is there when its agent says that it is ready.
 pub(crate) fn have_all_ended(connection: &Connection, work: i64) -> Result<bool> {
-    let pulls: Vec<(PullKey, bool, bool)> = connection
-        .prepare("SELECT repo, number, is_open, ready_head IS NOT NULL AND ready_head = status ->> '$.head' FROM pulls WHERE work = ?1")?
-        .query_map([work], |row| Ok((PullKey { repo: row.get(0)?, number: row.get(1)? }, row.get(2)?, row.get(3)?)))?
+    let pulls: Vec<PullKey> = connection
+        .prepare("SELECT repo, number FROM pulls WHERE work = ?1")?
+        .query_map([work], |row| Ok(PullKey { repo: row.get(0)?, number: row.get(1)? }))?
         .collect::<rusqlite::Result<_>>()?;
-    for (pull, is_open, is_ready) in pulls {
-        let Some(progress) = progress(connection, &pull)? else { continue };
-        let is_at_end = progress.done >= progress.reach;
-        let has_ended = if is_open {
-            progress.is_ended || (is_at_end && is_ready)
-        } else {
-            progress.done == Step::Pull || is_at_end
-        };
-        if !has_ended {
+    for pull in pulls {
+        if !has_ended(connection, &pull)? {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// The same for one of them.
+pub(crate) fn has_ended(connection: &Connection, pull: &PullKey) -> Result<bool> {
+    let Some(progress) = progress(connection, pull)? else { return Ok(true) };
+    let sql = "SELECT is_open, ready_head IS NOT NULL AND ready_head = status ->> '$.head' FROM pulls
+               WHERE repo = ?1 AND number = ?2";
+    let (is_open, is_ready): (bool, bool) =
+        connection.query_row(sql, params![pull.repo, pull.number], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let is_at_end = progress.done >= progress.reach;
+    Ok(if is_open { progress.is_ended || (is_at_end && is_ready) } else { progress.done == Step::Pull || is_at_end })
 }
 
 /// Tells the agent to go on with the next step.
@@ -998,6 +1003,7 @@ impl Ledger {
         build::wake_at_chosen_time(&transaction, now)?;
         build::wake_quiet(&transaction, QUIET_LIMIT_MS, now)?;
         build::tell_projects_of_ends(&transaction, now)?;
+        waits::tell(&transaction, now)?;
         for (work, pull) in &quiet {
             if !due.contains(pull) && open_steps(&transaction, *work, true)?.contains(pull) {
                 resume(&transaction, pull, now)?;
@@ -1177,7 +1183,8 @@ mod tests {
         ledger
             .connection
             .execute_batch(&format!(
-                "{}{}{}{}{}{}{}{}{UNDO} PRAGMA user_version = 37;",
+                "{}{}{}{}{}{}{}{}{}{UNDO} PRAGMA user_version = 37;",
+                crate::waits::UNDO,
                 crate::failures::UNDO,
                 crate::topics::UNDO,
                 crate::away::UNDO,
@@ -1426,6 +1433,7 @@ mod tests {
             .connection
             .execute_batch(
                 &[
+                    crate::waits::UNDO,
                     crate::failures::UNDO,
                     crate::topics::UNDO,
                     crate::away::UNDO,

@@ -65,5 +65,6 @@ pub mod trial;
 mod trust;
 pub mod unapproved;
 pub mod usage;
+pub mod waits;
 pub mod without_ci;
 mod workspace;
