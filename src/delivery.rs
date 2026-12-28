@@ -88,7 +88,8 @@ fn is_inside(path: &str, folder: &str) -> bool {
 }
 
 impl Policy {
-    pub fn last_for(&self, status: &PullStatus) -> LastStep {
+    /// `allowed` are the files outside of `safe_paths` that the user has seen and allowed for this pull request.
+    pub fn last_for(&self, status: &PullStatus, allowed: &[String]) -> LastStep {
         let of_repository = LastStep::of_repository(self.last);
         // Where the repository ends with the pull request, other files would not let it go further.
         let Some(safe) = self.safe_paths.as_ref().filter(|_| self.last != Step::Pull) else {
@@ -98,8 +99,15 @@ impl Policy {
             return LastStep::at_the_pull(status.unlisted.map_or(LastReason::Unread, LastReason::from));
         };
         let is_safe = |path: &str| safe.iter().any(|folder| is_inside(path, folder));
-        let outside: Vec<&String> = paths.iter().filter(|path| !is_safe(path)).collect();
-        if outside.is_empty() { of_repository } else { LastStep::at_the_pull(LastReason::outside(&outside)) }
+        let outside: Vec<String> = paths.iter().filter(|path| !is_safe(path)).cloned().collect();
+        let mut added: Vec<String> = outside.iter().filter(|path| !allowed.contains(path)).cloned().collect();
+        if added.is_empty() {
+            return of_repository;
+        }
+        if allowed.is_empty() {
+            added.clear();
+        }
+        LastStep::at_the_pull(LastReason::Outside { paths: outside, added, beyond: self.last })
     }
 }
 
@@ -918,15 +926,6 @@ impl Ledger {
         self.set_reaches(&pulls.iter().map(change).collect::<Vec<_>>(), now)
     }
 
-    pub fn set_last(&mut self, pull: &PullKey, last: &LastStep) -> Result<()> {
-        self.connection.execute(
-            "UPDATE pulls SET last = ?3, last_reason = ?4
-             WHERE repo = ?1 AND number = ?2 AND (last <> ?3 OR last_reason IS NOT ?4)",
-            params![pull.repo, pull.number, word(&last.last)?, last.reason_text()?],
-        )?;
-        Ok(())
-    }
-
     pub fn set_done(&mut self, pull: &PullKey, done: Step) -> Result<()> {
         self.connection.execute(
             "UPDATE pulls SET done = ?3 WHERE repo = ?1 AND number = ?2",
@@ -1226,6 +1225,14 @@ mod tests {
         assert_eq!(card(&ledger).reach, Step::Qa);
     }
 
+    fn names(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| path.to_string()).collect()
+    }
+
+    fn outside(paths: &[&str], added: &[&str]) -> LastReason {
+        LastReason::Outside { paths: names(paths), added: names(added), beyond: Step::Qa }
+    }
+
     #[test]
     fn unsafe_or_unknown_paths_stop_at_the_pull() {
         let policy = Policy {
@@ -1236,7 +1243,7 @@ mod tests {
             let paths = paths.map(|paths| paths.iter().map(|path| path.to_string()).collect());
             PullStatus { paths, unlisted, ..status("a", &[]) }
         };
-        let last = |paths: &[&str]| policy.last_for(&look(Some(paths), None));
+        let last = |paths: &[&str]| policy.last_for(&look(Some(paths), None), &[]);
         let safe = "apps/a/overlays/dev/x.yaml";
         assert_eq!(last(&[safe, "apps/b/overlays/qa/x/y.yaml"]), LastStep { last: Step::Qa, reason: None });
         for other in [
@@ -1246,18 +1253,22 @@ mod tests {
             "apps/a/overlays/prd/apps/a/overlays/dev/x.yaml",
             "live/apps/a/overlays/dev/x.yaml",
         ] {
-            let reason = LastReason::Outside { paths: vec![other.into()], count: 1 };
+            let reason = outside(&[other], &[]);
             assert_eq!(last(&[safe, other]), LastStep { last: Step::Pull, reason: Some(reason) });
         }
-        let first = LastReason::Outside { paths: vec!["1".into(), "2".into(), "3".into()], count: 5 };
-        assert_eq!(last(&["1", "2", safe, "3", "4", "5"]).reason, Some(first));
+        assert_eq!(last(&["1", safe, "2"]).reason, Some(outside(&["1", "2"], &[])));
+        let after = |paths: &[&str]| policy.last_for(&look(Some(paths), None), &names(&["1", "2"])).reason;
+        assert_eq!((after(&["1", safe, "2"]), after(&["2"])), (None, None));
+        assert_eq!(after(&["1", "3", safe]), Some(outside(&["1", "3"], &["3"])));
+        // What is allowed says nothing about files that nobody knows.
+        assert_eq!(policy.last_for(&look(None, None), &names(&["1"])), LastStep::at_the_pull(LastReason::Unread));
         assert_eq!(last(&[]), LastStep::at_the_pull(LastReason::Unread));
         for (unlisted, reason) in [
             (None, LastReason::Unread),
             (Some(Unlisted::Renamed), LastReason::Renamed),
             (Some(Unlisted::TooMany), LastReason::TooMany),
         ] {
-            assert_eq!(policy.last_for(&look(None, unlisted)), LastStep::at_the_pull(reason));
+            assert_eq!(policy.last_for(&look(None, unlisted), &[]), LastStep::at_the_pull(reason));
         }
     }
 
@@ -1266,10 +1277,11 @@ mod tests {
         let status = PullStatus { paths: Some(vec!["docs/a.md".into()]), ..status("a", &[]) };
         let last = |last, safe: Option<&str>| {
             let safe_paths = safe.map(|folder| vec![folder.to_string()]);
-            let LastStep { last, reason } = Policy { last, safe_paths, ..Policy::default() }.last_for(&status);
+            let LastStep { last, reason } = Policy { last, safe_paths, ..Policy::default() }.last_for(&status, &[]);
             (last, reason)
         };
-        let outside = LastReason::Outside { paths: vec!["docs/a.md".into()], count: 1 };
+        let beyond = Step::Merge;
+        let outside = LastReason::Outside { paths: names(&["docs/a.md"]), added: vec![], beyond };
         assert_eq!(last(Step::Qa, None), (Step::Qa, None));
         assert_eq!(last(Step::Merge, None), (Step::Merge, Some(LastReason::Settings)));
         assert_eq!(last(Step::Merge, Some("docs")), (Step::Merge, Some(LastReason::Settings)));

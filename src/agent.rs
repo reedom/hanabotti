@@ -602,7 +602,7 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
 }
 
 /// The user cannot answer a request to change the range where the page has no buttons for it.
-const LIMITS: &str = "PR には、設定が決める上限があることがある。PR を足したときの返事と status の pulls の last が上限の段階で、last_reason がその理由（null は上限なし）。kind が settings なら設定の last、outside なら safe_paths の外のファイル（paths は初めの数件、count は全部の数）、renamed と too_many は変更したファイルを確かめられないこと、unread はまだ読めていないこと。オーナーも画面では上限を越えられないので、上限のある PR の範囲を変えてほしいとは頼まない。その PR がマージされないと仕事が進まないときだけ、上限とその理由、GitHub でオーナーがマージするか、hanabotti の設定を直してサービスを起動し直すことが要ると書いて、ask で頼む。unread なら、読めるまで待つ。";
+const LIMITS: &str = "PR には、設定が決める上限があることがある。PR を足したときの返事と status の pulls の last が上限の段階で、last_reason がその理由（null は上限なし）。kind が settings なら設定の last、outside なら safe_paths の外のファイル（paths。added は、オーナーが認めた後に増えたもの）、renamed と too_many は変更したファイルを確かめられないこと、unread はまだ読めていないこと。上限のある PR では、画面に範囲のボタンが出ないので、範囲を変えてほしいとは頼まない。outside の PR だけは、オーナーがアプリの画面で、見えているファイルをその PR に限って認められる。認めた後に safe_paths の外のファイルを増やす push をすると、範囲は PR の作成までに戻る。その PR がマージされないと仕事が進まないときだけ、上限とその理由、進める方法（GitHub でオーナーがマージするか、hanabotti の設定を直してサービスを起動し直すか、outside ならアプリの PR の画面でその PR だけ認めるか）を書いて、ask で頼む。unread なら、読めるまで待つ。";
 const ANSWER_IN_WORDS: &str = "実装の開始とマージの失敗への質問に、オーナーが選択肢を選ばず文だけで答えることがある。文だけの答えでは、実装は始まらず、マージもやり直されない。文を読んで、次にすることを決める。実装を始めてよいという答えなら、--ask を付けずに build を実行して始める。";
 
 /// Reading a message ends the wait for a notice, so the agent must not drop one that is about something else.

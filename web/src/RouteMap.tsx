@@ -12,7 +12,7 @@ import { isWithin, STEPS } from "./labels";
 import type { MapPlace } from "./Columns";
 import { Details, OneTask } from "./OneTask";
 import { isSame, type Pick, type Picked, textOf } from "./pick";
-import { choicesOf, limitOf } from "./pullRows";
+import { choicesOf, isAllowed, limitOf } from "./pullRows";
 import { PullRange, ReachOfBuild } from "./Pulls";
 import { RangeLimit } from "./RangeLimit";
 import { ReachOfTask } from "./ReachPicker";
@@ -310,11 +310,11 @@ function RouteSection({ route, build, pulls, board, workspace, now, place, picke
     if (row && own.length === 0) return row.task.state === "done" ? null : <ReachOfTask task={row.task} all={reach} onError={onError} />;
     // In the browser, the line about the pull request says how far it goes.
     const hasButtons = (pull: PullCard) => isInApp() && choicesOf(pull).length > 0;
-    const shown = own.flatMap(({ pull }) => ranges.pulls.find((one) => keyOf(one) === keyOf(pull) && (hasButtons(one) || limitOf(one))) ?? []);
+    const shown = own.flatMap(({ pull }) => ranges.pulls.find((one) => keyOf(one) === keyOf(pull) && (hasButtons(one) || limitOf(one) || isAllowed(one))) ?? []);
     return shown.length === 0 ? null : shown.map((pull) => (
       <Fragment key={keyOf(pull)}>
         {hasButtons(pull) && <PullRange name={`#${pull.number} を自動で進める範囲`} pull={pull} all={build.about.reach} ranges={ranges} />}
-        <RangeLimit pull={pull} name={`#${pull.number}`} />
+        <RangeLimit pull={pull} name={`#${pull.number}`} onError={onError} />
       </Fragment>
     ));
   };

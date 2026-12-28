@@ -1498,7 +1498,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let keys: Vec<PullKey> = pulls.iter().map(|new| new.pull.clone()).collect();
             for (new, (pull, status)) in pulls.iter_mut().zip(look_up(&config, &keys).await?) {
                 let policy = config.policy(&pull.repo);
-                (new.last, new.pull) = (policy.last_for(&status), pull);
+                (new.last, new.pull) = (policy.last_for(&status, &[]), pull);
                 new.reach = reach.unwrap_or(policy.reach).min(new.last.last);
             }
             let mut answer = json!({ "work": ledger.register(&name, &pulls, now_ms())? });
@@ -1534,7 +1534,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let session = session()?;
             let config = Config::load()?;
             let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
-            let last = config.policy(&pull.repo).last_for(&status);
+            let last = config.policy(&pull.repo).last_for(&status, &[]);
             let answer = with_last(json!({ "ok": true }), &last);
             ledger.add_pull_like(session, &pull, last, &status.created_at, &like, &tasks)?;
             answer
@@ -1544,7 +1544,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let config = Config::load()?;
             let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
             let policy = config.policy(&pull.repo);
-            let last = policy.last_for(&status);
+            let last = policy.last_for(&status, &[]);
             let new = NewPull { reach: policy.reach, last, ..NewPull::new(pull, ticket) };
             ledger.add_build_pull(session, &new, &status.created_at, &after, &tasks)?;
             with_last(json!({ "ok": true }), &new.last)
@@ -1922,8 +1922,12 @@ mod tests {
         let answer = |end| with_last(json!({ "ok": true }), &end).to_string();
         assert_eq!(answer(LastStep::of_repository(Step::Qa)), r#"{"ok":true}"#);
         assert_eq!(
-            answer(LastStep::at_the_pull(LastReason::outside(&[&"deploy/prd.yaml".to_string()]))),
-            r#"{"last":"pull","last_reason":{"count":1,"kind":"outside","paths":["deploy/prd.yaml"]},"ok":true}"#
+            answer(LastStep::at_the_pull(LastReason::Outside {
+                paths: vec!["deploy/prd.yaml".into()],
+                added: vec![],
+                beyond: Step::Qa
+            })),
+            r#"{"last":"pull","last_reason":{"added":[],"beyond":"qa","kind":"outside","paths":["deploy/prd.yaml"]},"ok":true}"#
         );
     }
 

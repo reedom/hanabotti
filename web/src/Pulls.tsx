@@ -124,7 +124,7 @@ function Track({ pull, questions, hasRange, isEnded, onPick }: { pull: PullCard;
   );
 }
 
-function Details({ pull, asked, isStuck, isEnded, now, all, ranges, children }: { pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; /** What the page says about a change. */ children: ReactNode; all: Step | null; /** Null when nothing can be chosen here. */ ranges: Ranges | null }) {
+function Details({ pull, asked, isStuck, isEnded, now, all, ranges, onError, children }: { onError: OnReport; pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; /** What the page says about a change. */ children: ReactNode; all: Step | null; /** Null when nothing can be chosen here. */ ranges: Ranges | null }) {
   const end = endOf(pull);
   const isOpen = pull.state === "open";
   const failed = isOpen ? pull.checks.filter(({ state }) => state === "failed") : [];
@@ -138,7 +138,7 @@ function Details({ pull, asked, isStuck, isEnded, now, all, ranges, children }: 
       {ranges && choices.length > 0 ? (
         <PullRange name="自動で進む範囲" pull={pull} all={all} ranges={ranges}>{children}</PullRange>
       ) : !isEnded && isGoing(pull) && (choices.length > 0 || !limitOf(pull)) && <p>{rangeText(pull)}</p>}
-      {!isEnded && <RangeLimit pull={pull} />}
+      {!isEnded && <RangeLimit pull={pull} onError={onError} />}
       <dl>
         {isOpen && !isEnded && pull.needs_user && (
           <><dt>止まっている</dt><dd>{isStuck ? "2 回直しても通らず、回答待ち" : "エージェントは止まっている。あなたが確認中"}</dd></>
@@ -187,7 +187,7 @@ function Details({ pull, asked, isStuck, isEnded, now, all, ranges, children }: 
 /** What stands before the colon of a title says little. */
 const TITLE = /^([a-z]+(?:\([^)]*\))?!?:)\s*(.+)$/;
 
-function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges, onToggle }: { pull: PullCard; kind: GroupKind; questions: Question[]; hasRepo: boolean; isOpen: boolean; isEnded: boolean; now: number; /** How far the rest goes. */ all: Step | null; ranges: Ranges; onToggle: () => void }) {
+function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges, onError, onToggle }: { onError: OnReport; pull: PullCard; kind: GroupKind; questions: Question[]; hasRepo: boolean; isOpen: boolean; isEnded: boolean; now: number; /** How far the rest goes. */ all: Step | null; ranges: Ranges; onToggle: () => void }) {
   const opener = useRef<HTMLButtonElement>(null);
   const id = useId();
   const key = keyOf(pull);
@@ -198,7 +198,8 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges
   const time = at === null ? null : kind === "going" ? ago(at, now) : kind === "earlier" ? changedOn(at, now) : clock(at);
   const isChangeable = isInApp() && !isEnded;
   const pick = (reach: Step) => ranges.change([wishFor(pull, reach, all)], reach, key);
-  const said = ranges.said?.row === key && (
+  // A file that the user has not seen takes the range back.
+  const said = ranges.said?.row === key && ranges.said.reach === pull.reach && (
     <span className="said">
       {saidText(ranges.said)} {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => opener.current} />}
     </span>
@@ -235,7 +236,7 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges
       </div>
       {isOpen && (
         <div id={id}>
-          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} all={all} ranges={isChangeable ? ranges : null}>
+          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} all={all} ranges={isChangeable ? ranges : null} onError={onError}>
             {kind !== "going" && said}
           </Details>
         </div>
@@ -303,7 +304,7 @@ export function Pulls({ work, build, questions, isEnded, now, onError }: { work:
               {isShown && (
                 <ul>
                   {group.pulls.map((pull) => (
-                    <Row key={keyOf(pull)} pull={pull} kind={group.kind} questions={questions} hasRepo={hasRepo} isOpen={open.has(keyOf(pull))} isEnded={isEnded} now={now} all={build?.about.reach ?? null} ranges={ranges} onToggle={() => toggle(keyOf(pull))} />
+                    <Row key={keyOf(pull)} pull={pull} kind={group.kind} questions={questions} hasRepo={hasRepo} isOpen={open.has(keyOf(pull))} isEnded={isEnded} now={now} all={build?.about.reach ?? null} ranges={ranges} onError={onError} onToggle={() => toggle(keyOf(pull))} />
                   ))}
                 </ul>
               )}

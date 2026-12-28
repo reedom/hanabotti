@@ -88,7 +88,15 @@ export function nearest(pull: PullCard, wish: Step): Step {
   return choices.findLast((step) => isWithin(step, wish)) ?? (choices[0] as Step);
 }
 
-export type RangeLimit = { why: string; paths: string[]; /** How many more there are. */ more: number; next: string | null };
+export type RangeLimit = { why: string; /** The files that cause it. */ paths: string[]; next: string | null };
+
+/** The files that the user can allow for this pull request alone, or null. `added` came after others were allowed. */
+export function outsideOf(pull: PullCard): { paths: string[]; added: string[] } | null {
+  return pull.state === "open" && pull.checked_at !== null && pull.last_reason?.kind === "outside" ? pull.last_reason : null;
+}
+
+/** Whether the user let it go on in spite of its files, and nothing has come since. */
+export const isAllowed = (pull: PullCard) => pull.state === "open" && pull.allowed_paths.length > 0 && !outsideOf(pull);
 
 /** Why the buttons do not reach every step, or are not there at all, and what the user can do. Null when nothing is in the way. */
 export function limitOf(pull: PullCard): RangeLimit | null {
@@ -96,10 +104,14 @@ export function limitOf(pull: PullCard): RangeLimit | null {
   const reason = pull.last_reason;
   const settings = (name: string) => `設定ファイルの [repositories."${pull.repo}"] にある ${name}`;
   const byHand = "GitHub で自分でマージする";
-  const limit = (why: string, next: string | null, paths: string[] = [], count = 0) => ({ why, paths, more: count - paths.length, next });
+  const limit = (why: string, next: string | null, paths: string[] = []) => ({ why, paths, next });
   switch (reason?.kind) {
     case "outside":
-      return limit("自動でマージしてよいフォルダの外を変えているので、PR 作成までで止まる", `進めるには、${byHand}か、${settings("safe_paths")} にフォルダを足して、サービスを起動し直す`, reason.paths, reason.count);
+      return limit(
+        reason.added.length > 0 ? "進められるようにした後に、自動でマージしてよいフォルダの外のファイルが増えたので、PR 作成までに戻した" : "自動でマージしてよいフォルダの外を変えているので、PR 作成までで止まる",
+        `進めるには、アプリの画面でこの PR だけ進められるようにするか、${byHand}か、${settings("safe_paths")} にフォルダを足して、サービスを起動し直す`,
+        reason.added.length > 0 ? reason.added : reason.paths,
+      );
     case "settings":
       return limit(`このリポジトリは、設定で${STEP_NAMES[pull.last]}までと決めてある`, `進めるには、${pull.last === "pull" ? `${byHand}か、` : ""}${settings("last")} を直して、サービスを起動し直す`);
     case "renamed":

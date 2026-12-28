@@ -137,7 +137,13 @@ pub(crate) fn reach_of_new(
     Ok(reach_of_tasks(connection, work, tasks, all)?.unwrap_or((all, ReachBy::Work)))
 }
 
-fn change(connection: &Connection, pull: &PullKey, reach: Step, by: ReachBy, now: i64) -> Result<Result<(), Refused>> {
+pub(crate) fn change(
+    connection: &Connection,
+    pull: &PullKey,
+    reach: Step,
+    by: ReachBy,
+    now: i64,
+) -> Result<Result<(), Refused>> {
     let Some(progress) = progress(connection, pull)? else {
         return Ok(Err(Refused::Invalid("登録されていない PR です")));
     };

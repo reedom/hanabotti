@@ -59,7 +59,7 @@ pub struct Look {
 impl Look {
     pub fn new(pull: PullKey, status: PullStatus, config: &Config) -> Look {
         let policy = config.policy(&pull.repo);
-        let last = policy.last_for(&status);
+        let last = policy.last_for(&status, &[]);
         Look { pull, status, reach: policy.reach, last }
     }
 }
@@ -503,7 +503,7 @@ fn take_over(
     hand_over_news(connection, work, from, now)?;
     // The commit that hanabotti tried to merge stays, so that nothing tries it again without the user.
     connection.execute(
-        "UPDATE pulls SET work = ?3, reach = ?4, reach_by = 'work', last = ?5, last_reason = ?7, is_ended = 0, ready_head = NULL, without_ci = NULL,
+        "UPDATE pulls SET work = ?3, reach = ?4, reach_by = 'work', last = ?5, last_reason = ?7, allowed_paths = NULL, is_ended = 0, ready_head = NULL, without_ci = NULL,
              merge_block = ?6, wake_at = NULL, notified_reach = NULL, doing = '', doing_at = NULL
          WHERE repo = ?1 AND number = ?2",
         params![pull.repo, pull.number, work, word(&reach)?, word(&last.last)?, word(&Block::NotReady)?, last.reason_text()?],

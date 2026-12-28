@@ -117,7 +117,8 @@ pub(crate) async fn poll<S: PullSource + Merging + Comments>(
         let exhausted: Vec<String> = stuck.iter().map(|check| failure_id(&pull, &after.head, check)).collect();
         let mut deliveries = changes(&pull, before, &after);
         deliveries.retain(|delivery| !exhausted.contains(&delivery.source_id));
-        ledger.set_last(&pull, &policy(&pull.repo).last_for(&after))?;
+        let allowed = ledger.allowed_paths(&pull)?;
+        ledger.set_last(&pull, &policy(&pull.repo).last_for(&after, &allowed))?;
         // A stop makes the last look too old for a merge, so passing has to last again.
         let before = before.filter(|_| ledger.note_round(&pull, round).unwrap_or(false));
         let is_free = ledger.move_on(&pull, before, &after, &deliveries, now)?;
@@ -888,6 +889,83 @@ mod tests {
         }
         assert_eq!((merges(&server), open_questions(&ledger), done(&ledger).0), (0, vec![], Step::Pull));
         assert_eq!(left(&ledger), Some(vec![Left::Merge]));
+    }
+
+    /// A pull request that changes a file outside of the folders, which the user allowed, and that may merge.
+    async fn allowed() -> (Server, tempfile::TempDir, Mutex<Ledger>, i64) {
+        let server = server(true, true);
+        server.now.lock().unwrap().paths = Some(vec!["src/a.rs".into(), "deploy/a.yaml".into()]);
+        let (directory, ledger, session) = ready(&server, Step::Qa).await;
+        look_within(&server, &ledger, 26).await;
+        ledger.lock().unwrap().allow_outside(&pull(1), &["deploy/a.yaml".into()], 9).unwrap().unwrap();
+        (server, directory, ledger, session)
+    }
+
+    /// With settings that let only changes in one folder merge.
+    async fn look_within(server: &Server, ledger: &Mutex<Ledger>, seconds: i64) {
+        let policy = |_: &str| Policy { safe_paths: Some(vec!["src".into()]), ..Policy::default() };
+        let (failing, _keep) = watch::channel(false);
+        poll(server, ledger, None, &policy, &failing, seconds * 1_000).await.unwrap();
+    }
+
+    fn range(ledger: &Mutex<Ledger>) -> (Step, Step) {
+        let card = ledger.lock().unwrap().board().unwrap().remove(0).pulls.remove(0);
+        (card.reach, card.last)
+    }
+
+    #[tokio::test]
+    async fn allowed_pull_merges_once_the_user_chooses_the_range() {
+        let (server, _directory, ledger, _) = allowed().await;
+        for seconds in [51, 76] {
+            look_within(&server, &ledger, seconds).await;
+        }
+        assert_eq!((merges(&server), range(&ledger)), (0, (Step::Pull, Step::Qa)));
+        ledger.lock().unwrap().set_reach(&[pull(1)], Step::Merge, 9).unwrap().unwrap();
+        look_within(&server, &ledger, 101).await;
+        assert_eq!(merges(&server), 1);
+    }
+
+    #[tokio::test]
+    async fn file_that_comes_after_the_user_allowed_the_others_stops_the_merge() {
+        let (server, _directory, ledger, session) = allowed().await;
+        look_within(&server, &ledger, 51).await;
+        ledger.lock().unwrap().set_reach(&[pull(1)], Step::Qa, 9).unwrap().unwrap();
+        // The agent pushed right before the merge, and has called the new commit ready.
+        {
+            let mut now = server.now.lock().unwrap();
+            (now.head, now.paths) = ("b".into(), Some(vec!["deploy/a.yaml".into(), "deploy/b.yaml".into()]));
+        }
+        ledger.lock().unwrap().set_ready(session, &pull(1), "a").unwrap();
+        for seconds in [76, 101, 126] {
+            look_within(&server, &ledger, seconds).await;
+            received(&ledger, session);
+            ledger.lock().unwrap().set_ready(session, &pull(1), "b").unwrap();
+        }
+        assert_eq!((merges(&server), range(&ledger)), (0, (Step::Pull, Step::Pull)));
+        // What the user saw before does not count for the new file.
+        let refused = ledger.lock().unwrap().allow_outside(&pull(1), &["deploy/a.yaml".into()], 9).unwrap();
+        assert!(refused.is_err());
+        // Allowing the new one does not bring the range back.
+        let seen = ["deploy/a.yaml".to_string(), "deploy/b.yaml".to_string()];
+        ledger.lock().unwrap().allow_outside(&pull(1), &seen, 9).unwrap().unwrap();
+        for seconds in [151, 176] {
+            look_within(&server, &ledger, seconds).await;
+        }
+        assert_eq!((merges(&server), range(&ledger)), (0, (Step::Pull, Step::Qa)));
+    }
+
+    #[tokio::test]
+    async fn same_files_with_another_content_stay_allowed() {
+        let (server, _directory, ledger, session) = allowed().await;
+        ledger.lock().unwrap().set_reach(&[pull(1)], Step::Merge, 9).unwrap().unwrap();
+        server.now.lock().unwrap().head = "b".into();
+        look_within(&server, &ledger, 51).await;
+        received(&ledger, session);
+        ledger.lock().unwrap().set_ready(session, &pull(1), "b").unwrap();
+        for seconds in [76, 101] {
+            look_within(&server, &ledger, seconds).await;
+        }
+        assert_eq!(merges(&server), 1);
     }
 
     /// Two pull requests are ready. While the first one merges, the user narrows the reach of the other.

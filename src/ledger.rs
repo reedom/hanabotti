@@ -289,6 +289,8 @@ pub struct PullCard {
     pub last: Step,
     /// Why there is no step after it. None when there is every step, or until the next look at GitHub.
     pub last_reason: Option<LastReason>,
+    /// The files outside of `safe_paths` that the user allowed for this one.
+    pub allowed_paths: Vec<String>,
     pub done: Step,
     pub results: Vec<StepResult>,
     /// Why it does not merge, as of the last look at GitHub.
@@ -429,7 +431,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 54;
+const SCHEMA_VERSION: i64 = 55;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -607,6 +609,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found < 54 {
         transaction.execute_batch(last_step::CHANGES)?;
+    }
+    if found < 55 {
+        transaction.execute_batch(last_step::ALLOWED_CHANGES)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1253,6 +1258,7 @@ impl Ledger {
             let pull = PullKey { repo: row.get(0)?, number: row.get(1)? };
             let (reach, last): (Step, Step) = (from_word(row.get(8)?)?, from_word(row.get(9)?)?);
             cards.push(PullCard {
+                allowed_paths: last_step::allowed_paths(&self.connection, &pull)?,
                 after: build::waits_for(&self.connection, &pull)?.iter().map(PullKey::to_string).collect(),
                 results: delivery::results(&self.connection, &pull)?,
                 left: delivery::left(&self.connection, &pull)?,

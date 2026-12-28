@@ -28,6 +28,8 @@ type ReachBody = {
   /** How far the pull requests go that it makes from now on. */
   build?: { id: number; reach: Step };
   task?: { id: number; reach: Step | null };
+  /** Lets one pull request go on although it changes these files, which the user has seen. Null takes it back. */
+  outside?: PullKey & { paths: string[] | null };
 };
 type Handler = { postMessage: (message: Message) => Promise<string | null> };
 
