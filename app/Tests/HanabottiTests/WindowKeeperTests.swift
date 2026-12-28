@@ -74,6 +74,59 @@ private final class Displays {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        (#"{"kind":"front"}"#, false), (#"{"kind":"select","group":"shop"}"#, true), (#"{"kind":"behind"}"#, true),
+        (#"{"kind":"attach","command":"tmux attach"}"#, true),
+    ])
+    func windowComesToTheFrontOnlyWhenSomethingIsLeftToDo(answer: String, comes: Bool) async throws {
+        try await withStore { store in
+            let screen = try #require(NSScreen.screens.first).visibleFrame
+            let place = try #require(
+                WindowPlace(
+                    frame: CGRect(x: screen.minX + 10, y: screen.minY + 10, width: 700, height: 500),
+                    on: WindowKeeper.connected()))
+            let pages = [WindowLayout.Page(path: "/", isMain: true), .init(path: "/projects/3")]
+            store.set(
+                try JSONEncoder().encode(WindowLayout(windows: [.init(place: place, pages: pages, selected: 1)])),
+                forKey: "windowLayout")
+            let app = start(store)
+            defer { end(app) }
+            let tab = try #require(app.windows.first { $0.isVisible })
+            let shown = try Shown(answer: Data(answer.utf8))
+            @MainActor func brought() -> [NSWindow?] {
+                var brought: [NSWindow?] = []
+                app.tell(shown) { window in
+                    brought.append(window)
+                    return window ?? tab
+                }
+                return brought
+            }
+            // The tab that the user had open, not the list.
+            #expect(brought() == (comes ? [tab] : []))
+
+            // The same when the app is hidden.
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: tab)
+            end(app)
+            #expect(brought() == (comes ? [tab] : []))
+
+            // The user has closed all of them.
+            for window in app.windows { window.close() }
+            #expect(brought() == (comes ? [nil] : []))
+        }
+    }
+
+    @Test func noWindowIsInUseBeforeTheFirstOneShows() async throws {
+        try await withStore { store in
+            let app = PageWindows(client: ServiceClient(), store: store)
+            var count = 0
+            app.tell(try Shown(answer: Data(#"{"kind":"behind"}"#.utf8))) { window in
+                count += window == nil ? 1 : 0
+                return NSWindow()
+            }
+            #expect(count == 1)
+        }
+    }
+
     /// macOS itself notes nothing then.
     @Test(.timeLimit(.minutes(1))) func moveCountsWhileAnotherTabIsInFront() async throws {
         try await withStore { store in

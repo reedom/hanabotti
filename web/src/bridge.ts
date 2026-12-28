@@ -1,6 +1,7 @@
 import type { Answer } from "./generated/Answer";
 import type { PullKey } from "./generated/PullKey";
 import type { Quote } from "./generated/Quote";
+import type { Shown } from "./generated/Shown";
 import type { Step } from "./generated/Step";
 import { encode, type Picture } from "./pictures";
 import type { TopicAt } from "./topics";
@@ -29,6 +30,8 @@ declare global {
     hanabottiEvents?: EventTarget;
     /** Whether macOS shows the notices of the app. The app reports a change as `permission`. */
     hanabottiPermission?: string;
+    /** What opening an item from a notice came to, when something is left for the user to do. The app reports it as `shown`. */
+    hanabottiShown?: Shown;
   }
 }
 
@@ -70,4 +73,17 @@ export const noticeProblem = (): string | null => PERMISSION_PROBLEMS[window.han
 export function onPermission(listener: () => void): () => void {
   window.hanabottiEvents?.addEventListener("permission", listener);
   return () => window.hanabottiEvents?.removeEventListener("permission", listener);
+}
+
+/** The app may have put it there before the page was drawn. Each one is heard once. */
+export function onShown(listener: (shown: Shown) => void): () => void {
+  const take = () => {
+    const shown = window.hanabottiShown;
+    if (!shown) return;
+    window.hanabottiShown = undefined;
+    listener(shown);
+  };
+  take();
+  window.hanabottiEvents?.addEventListener("shown", take);
+  return () => window.hanabottiEvents?.removeEventListener("shown", take);
 }

@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { AgentButton } from "./AgentButton";
 import { AwaySummary, ReadAway, usePresence } from "./AwaySummary";
-import { type OnReport, type Report, useBoard, useExplained } from "./api";
+import { hintOf, type OnReport, type Report, useBoard, useExplained } from "./api";
 import type { WorkCard } from "./generated/WorkCard";
 import { headline, isFinished } from "./labels";
 import { ClosedList, ClosedPage } from "./ClosedPage";
@@ -13,7 +13,7 @@ import { SearchPage } from "./SearchPage";
 import { UsagePage } from "./UsagePage";
 import { isHigh, running } from "./usage";
 import { Bar, Extra } from "./Bar";
-import { noticeProblem, onPermission, send } from "./bridge";
+import { noticeProblem, onPermission, onShown, send } from "./bridge";
 import { countLabel, countUnread, documentId, homeOf, overdue, questionId } from "./lessons";
 import { DocumentPage, Lessons, QuestionPage } from "./LessonPages";
 import { Inbox } from "./Inbox";
@@ -50,6 +50,7 @@ export function App() {
   const { body, isConnected } = useBoard();
   usePresence();
   const [report, setReport] = useState<Report>(null);
+  useEffect(() => onShown((shown) => setReport(hintOf(shown))), []);
   const document = documentId(location.pathname);
   const question = questionId(location.pathname);
   const subject = document !== null ? `/api/documents/${document}` : question !== null ? `/api/questions/${question}` : null;

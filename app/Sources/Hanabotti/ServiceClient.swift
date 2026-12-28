@@ -47,13 +47,14 @@ struct ServiceClient {
         return (try AppStatus(stateJSON: data), try Waiting(stateJSON: data))
     }
 
-    func open(itemKey: String) async throws {
+    func open(itemKey: String) async throws -> Shown {
         var request = request("/api/open")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["key": itemKey])
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         try check(response)
+        return try Shown(answer: data)
     }
 
     /// Without an answer, the page may still be of use.

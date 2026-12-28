@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { noticeProblem, onPermission } from "./bridge";
+import type { Shown } from "./generated/Shown";
+import { noticeProblem, onPermission, onShown } from "./bridge";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -23,4 +24,28 @@ test("a browser and an older app show no problem", () => {
   vi.stubGlobal("window", {});
   onPermission(() => {})();
   expect(noticeProblem()).toBeNull();
+});
+
+test("the page hears once what is left to do, also from before it was drawn", () => {
+  const hanabottiEvents = new EventTarget();
+  const page: { hanabottiEvents: EventTarget; hanabottiShown?: Shown } = { hanabottiEvents, hanabottiShown: { kind: "behind" } };
+  vi.stubGlobal("window", page);
+  const heard: Shown[] = [];
+  const stop = onShown((shown) => heard.push(shown));
+  const report = (shown: Shown) => {
+    page.hanabottiShown = shown;
+    hanabottiEvents.dispatchEvent(new Event("shown"));
+  };
+  report({ kind: "select", group: "shop" });
+  stop();
+  onShown((shown) => heard.push(shown))();
+  report({ kind: "behind" });
+  expect(heard).toEqual([{ kind: "behind" }, { kind: "select", group: "shop" }]);
+});
+
+test("a browser and an older app tell nothing about it", () => {
+  vi.stubGlobal("window", {});
+  const listener = vi.fn();
+  onShown(listener)();
+  expect(listener).not.toHaveBeenCalled();
 });

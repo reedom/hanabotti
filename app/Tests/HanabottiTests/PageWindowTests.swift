@@ -1,3 +1,4 @@
+import HanabottiCore
 import Testing
 import WebKit
 
@@ -49,6 +50,70 @@ import WebKit
     }
     page.show(.allowed)
     #expect(try await webView.evaluateJavaScript("window.heard.join()") as? String == "refused,allowed")
+}
+
+private let listeningPage = """
+    <script>
+        window.heard = [];
+        const take = () => {
+            if (!window.hanabottiShown) return;
+            window.heard.push(window.hanabottiShown);
+            window.hanabottiShown = undefined;
+        };
+        window.hanabottiEvents.addEventListener('shown', take);
+        // As late as React, which first draws the page.
+        setTimeout(take, 50);
+    </script>
+    """
+
+@MainActor
+private func heard(_ webView: WKWebView, _ count: Int) async throws -> String? {
+    while try await webView.evaluateJavaScript("window.heard?.length >= \(count)") as? Bool != true {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    return try await webView.evaluateJavaScript("window.heard.map((one) => one.command ?? one.kind).join()") as? String
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func pageHearsWhatIsLeftToDoOnceItHasLoaded() async throws {
+    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onBrowser: { _ in }, onNoticeSettings: {}, onClose: {})
+    let webView = try #require(page.window.contentView as? WKWebView)
+    let attach = try Shown(answer: Data(#"{"kind":"attach","command":"tmux attach -t '$3'"}"#.utf8))
+    let behind = try Shown(answer: Data(#"{"kind":"behind"}"#.utf8))
+    // No page yet.
+    page.tell(attach)
+    webView.loadHTMLString(listeningPage, baseURL: URL(string: ServiceClient.origin))
+    #expect(try await heard(webView, 1) == "tmux attach -t '$3'")
+    page.tell(behind)
+    #expect(try await heard(webView, 2) == "tmux attach -t '$3',behind")
+
+    // Another page is on its way.
+    webView.loadHTMLString(listeningPage, baseURL: URL(string: ServiceClient.origin))
+    page.tell(behind)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(try await heard(webView, 1) == "behind")
+
+    // The page loads again once the service is back.
+    page.report(.lost)
+    page.tell(attach)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(try await heard(webView, 1) == "behind")
+    webView.loadHTMLString(listeningPage, baseURL: URL(string: ServiceClient.origin))
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(try await heard(webView, 1) == "tmux attach -t '$3'")
+}
+
+/// The user follows a link, but the page they were on stays.
+@MainActor
+@Test(.timeLimit(.minutes(1))) func pageThatStaysHearsItAsWell() async throws {
+    let page = PageWindow(client: ServiceClient(), onLink: { _ in }, onBrowser: { _ in }, onNoticeSettings: {}, onClose: {})
+    let webView = try #require(page.window.contentView as? WKWebView)
+    webView.loadHTMLString(listeningPage, baseURL: URL(string: ServiceClient.origin))
+    #expect(try await heard(webView, 0) == "")
+    // Nothing listens there.
+    webView.load(URLRequest(url: URL(string: "http://127.0.0.1:9/")!))
+    page.tell(try Shown(answer: Data(#"{"kind":"behind"}"#.utf8)))
+    #expect(try await heard(webView, 1) == "behind")
 }
 
 /// Far off the screen. It never comes to the front, so each press is the first one in a window behind others.
