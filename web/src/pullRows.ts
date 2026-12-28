@@ -88,6 +88,36 @@ export function nearest(pull: PullCard, wish: Step): Step {
   return choices.findLast((step) => isWithin(step, wish)) ?? (choices[0] as Step);
 }
 
+export type RangeLimit = { why: string; paths: string[]; /** How many more there are. */ more: number; next: string | null };
+
+/** Why the buttons do not reach every step, or are not there at all, and what the user can do. Null when nothing is in the way. */
+export function limitOf(pull: PullCard): RangeLimit | null {
+  if (pull.state !== "open" || pull.checked_at === null || pull.last === "qa") return null;
+  const reason = pull.last_reason;
+  const settings = (name: string) => `設定ファイルの [repositories."${pull.repo}"] にある ${name}`;
+  const byHand = "GitHub で自分でマージする";
+  const limit = (why: string, next: string | null, paths: string[] = [], count = 0) => ({ why, paths, more: count - paths.length, next });
+  switch (reason?.kind) {
+    case "outside":
+      return limit("自動でマージしてよいフォルダの外を変えているので、PR 作成までで止まる", `進めるには、${byHand}か、${settings("safe_paths")} にフォルダを足して、サービスを起動し直す`, reason.paths, reason.count);
+    case "settings":
+      return limit(`このリポジトリは、設定で${STEP_NAMES[pull.last]}までと決めてある`, `進めるには、${pull.last === "pull" ? `${byHand}か、` : ""}${settings("last")} を直して、サービスを起動し直す`);
+    case "renamed":
+      return limit("名前を変えたファイルの元の場所が分からず、自動でマージしてよいフォルダの中だけの変更か確かめられないので、PR 作成までで止まる", `進めるには、${byHand}`);
+    case "too_many":
+      return limit("変更したファイルが多く、自動でマージしてよいフォルダの中だけの変更か確かめられないので、PR 作成までで止まる", `進めるには、${byHand}`);
+    case "unread":
+      return limit("変更したファイルをまだ読めていないので、範囲を選べない", `読めると選べるようになる。待たずに進めるなら、${byHand}`);
+    // Until the next look at GitHub after an update of hanabotti.
+    case undefined:
+      return limit(`自動では${STEP_NAMES[pull.last]}までしか進まない`, null);
+  }
+}
+
+/** Those that a change of many leaves where they are, because they cannot go on. */
+export const heldByLimit = (pulls: PullCard[], wish: Step) =>
+  pulls.filter((pull) => pull.reach_by === "work" && limitOf(pull) !== null && !isWithin(wish, pull.last) && nearest(pull, wish) === pull.reach);
+
 /** What the row says about a range that a change of many leaves alone. */
 export const ownRangeOf = (pull: PullCard) => (pull.reach_by === "work" ? null : `この PR だけ ${STEP_NAMES[pull.reach]}まで`);
 

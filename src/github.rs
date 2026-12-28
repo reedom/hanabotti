@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::ledger::{Check, CheckState, PullKey, PullState, PullStatus};
+use crate::ledger::{Check, CheckState, PullKey, PullState, PullStatus, Unlisted};
 use crate::without_ci::{self, Grounds};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -174,6 +174,7 @@ fn pull_status(node: &Value) -> Result<PullStatus> {
         Some("CLOSED") => PullState::Closed,
         other => bail!("unknown pull request state {other:?}"),
     };
+    let paths = paths(&node["files"]);
     Ok(PullStatus {
         title: node["title"].as_str().unwrap_or_default().to_string(),
         state,
@@ -196,7 +197,8 @@ fn pull_status(node: &Value) -> Result<PullStatus> {
         repo: node["baseRepository"]["nameWithOwner"].as_str().unwrap_or_default().to_string(),
         merge_method: merge_method(&node["baseRepository"]),
         merge_commit: node["mergeCommit"]["oid"].as_str().map(str::to_string),
-        paths: paths(&node["files"]),
+        unlisted: paths.as_ref().err().copied().flatten(),
+        paths: paths.ok(),
     })
 }
 
@@ -205,14 +207,21 @@ fn merge_method(repository: &Value) -> Option<String> {
     methods.into_iter().find(|(_, allowed)| repository[allowed] == true).map(|(method, _)| method.to_string())
 }
 
-/// None when GitHub did not list all of them. It does not say where a renamed file was before.
-fn paths(files: &Value) -> Option<Vec<String>> {
-    if files["pageInfo"]["hasNextPage"] != false {
-        return None;
+/// Fails when they are not all known, with the reason if GitHub said anything. It does not say where a renamed file was
+/// before.
+fn paths(files: &Value) -> Result<Vec<String>, Option<Unlisted>> {
+    match files["pageInfo"]["hasNextPage"].as_bool() {
+        Some(true) => return Err(Some(Unlisted::TooMany)),
+        Some(false) => {}
+        None => return Err(None),
     }
-    let path =
-        |file: &Value| if file["changeType"] == "RENAMED" { None } else { file["path"].as_str().map(str::to_string) };
-    files["nodes"].as_array()?.iter().map(path).collect()
+    let path = |file: &Value| {
+        if file["changeType"] == "RENAMED" {
+            return Err(Some(Unlisted::Renamed));
+        }
+        file["path"].as_str().map(str::to_string).ok_or(None)
+    };
+    files["nodes"].as_array().ok_or(None)?.iter().map(path).collect()
 }
 
 fn checks(node: &Value) -> Vec<Check> {
@@ -276,6 +285,8 @@ fn check(node: &Value) -> Option<Check> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::ledger::tests::pull;
     use crate::rex::tests::write_program;
@@ -333,6 +344,15 @@ mod tests {
         assert!(!other.is_own && !other.is_default_base && other.is_draft && other.is_stacked);
         // A renamed file may come from anywhere.
         assert_eq!((other.merge_commit.as_deref(), &other.paths), (Some("abc"), &None));
+        assert_eq!((ready.unlisted, other.unlisted), (None, Some(Unlisted::Renamed)));
+    }
+
+    #[test]
+    fn files_that_github_does_not_list_have_a_reason() {
+        let files = |has_more: bool| json!({ "pageInfo": { "hasNextPage": has_more }, "nodes": [{ "path": "a" }] });
+        assert_eq!(paths(&files(false)), Ok(vec!["a".to_string()]));
+        assert_eq!(paths(&files(true)), Err(Some(Unlisted::TooMany)));
+        assert_eq!(paths(&Value::Null), Err(None));
     }
 
     #[tokio::test]

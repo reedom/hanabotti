@@ -8,6 +8,7 @@ use crate::closing;
 use crate::config::Config;
 use crate::delivery::{self, Block, NewPull, Step};
 use crate::github::{Gh, PullSource};
+use crate::last_step::LastStep;
 use crate::ledger::{CheckState, DeliveryKind, Ledger, PullKey, PullState, PullStatus, insert_pull, save_status};
 use crate::projects::{TaskState, WorkKind};
 use crate::questions::{self, Answer, Choice, NewQuestion, Panel, Prompt, Question, QuestionKind, QuestionState, word};
@@ -52,13 +53,13 @@ pub struct Look {
     pub pull: PullKey,
     pub status: PullStatus,
     pub reach: Step,
-    pub last: Step,
+    pub last: LastStep,
 }
 
 impl Look {
     pub fn new(pull: PullKey, status: PullStatus, config: &Config) -> Look {
         let policy = config.policy(&pull.repo);
-        let last = policy.last_for(Some(&status));
+        let last = policy.last_for(&status);
         Look { pull, status, reach: policy.reach, last }
     }
 }
@@ -253,7 +254,7 @@ fn reach_in(connection: &Connection, work: i64, look: &Look) -> Result<Step> {
         Some(reach) => reach,
         None => least()?.unwrap_or(Step::Pull),
     };
-    Ok(chosen.min(look.reach).min(look.last))
+    Ok(chosen.min(look.reach).min(look.last.last))
 }
 
 fn step_name(step: Step) -> &'static str {
@@ -439,7 +440,7 @@ fn carry_out(
     let reach = plan.reach.min(reach_in(connection, question.work, look)?);
     let mut texts = vec![];
     let Some(from) = from else {
-        let new = NewPull { reach, last: *last, ..NewPull::new(pull.clone(), None) };
+        let new = NewPull { reach, last: last.clone(), ..NewPull::new(pull.clone(), None) };
         insert_pull(connection, question.work, &new)?;
         save_status(connection, pull, status, &[], now)?;
         texts.push(format!("加えた。{}", up_to("範囲は", reach)));
@@ -447,7 +448,7 @@ fn carry_out(
         return Ok(texts.join("。"));
     };
     let earlier = build::waits_for(connection, pull)?;
-    take_over(connection, question.work, from, reach, *last, now)?;
+    take_over(connection, question.work, from, reach, last, now)?;
     let mut status = status.clone();
     status.fill_conflict(from.status.as_ref());
     save_status(connection, pull, &status, &[], now)?;
@@ -479,7 +480,14 @@ fn failing(status: &PullStatus) -> Option<String> {
 
 /// Gives the pull request to the work. What it is and what was seen of it stays. What the last agent said about it, and
 /// what tied it to the last work, goes.
-fn take_over(connection: &Connection, work: i64, from: &Registered, reach: Step, last: Step, now: i64) -> Result<()> {
+fn take_over(
+    connection: &Connection,
+    work: i64,
+    from: &Registered,
+    reach: Step,
+    last: &LastStep,
+    now: i64,
+) -> Result<()> {
     let pull = &from.pull;
     let key = params![pull.repo, pull.number];
     // Before the move, because the answers of the user are told from the rest by their questions. The next look at GitHub
@@ -495,10 +503,10 @@ fn take_over(connection: &Connection, work: i64, from: &Registered, reach: Step,
     hand_over_news(connection, work, from, now)?;
     // The commit that hanabotti tried to merge stays, so that nothing tries it again without the user.
     connection.execute(
-        "UPDATE pulls SET work = ?3, reach = ?4, reach_by = 'work', last = ?5, is_ended = 0, ready_head = NULL, without_ci = NULL,
+        "UPDATE pulls SET work = ?3, reach = ?4, reach_by = 'work', last = ?5, last_reason = ?7, is_ended = 0, ready_head = NULL, without_ci = NULL,
              merge_block = ?6, wake_at = NULL, notified_reach = NULL, doing = '', doing_at = NULL
          WHERE repo = ?1 AND number = ?2",
-        params![pull.repo, pull.number, work, word(&reach)?, word(&last)?, word(&Block::NotReady)?],
+        params![pull.repo, pull.number, work, word(&reach)?, word(&last.last)?, word(&Block::NotReady)?, last.reason_text()?],
     )?;
     build::go_on(connection, work)?;
     Ok(())
@@ -628,7 +636,7 @@ mod tests {
     }
 
     fn look(status: PullStatus) -> Look {
-        Look { pull: pull(1), status, reach: Step::Qa, last: Step::Qa }
+        Look { pull: pull(1), status, reach: Step::Qa, last: LastStep::of_repository(Step::Qa) }
     }
 
     fn chosen(label: &str) -> Answer {
@@ -808,7 +816,7 @@ mod tests {
         assert_eq!(card.prompts[0].choices[0].detail, "自動で進むのは、PR の作成まで。マージはしない");
         // The settings of the repository are narrower than the work.
         let mut scene = Scene::new(Step::Qa);
-        let narrow = Look { last: Step::Merge, ..look(green()) };
+        let narrow = Look { last: LastStep::of_repository(Step::Merge), ..look(green()) };
         let question = scene.ledger.ask_to_move(scene.session, &narrow, "Because", 5).unwrap();
         assert_eq!(scene.ledger.question(question).unwrap().unwrap().content.moving.unwrap().reach, Step::Merge);
     }
@@ -1049,10 +1057,10 @@ mod tests {
         }
         let mut scene = Scene::new(Step::Qa);
         let question = scene.ask();
-        let narrow = Look { reach: Step::Dev, last: Step::Merge, ..look(green()) };
+        let narrow = Look { reach: Step::Dev, last: LastStep::of_repository(Step::Merge), ..look(green()) };
         scene.answer(question, &chosen(MOVE), &narrow).unwrap();
         // The next look allows more again.
-        scene.ledger.set_last(&pull(1), Step::Qa).unwrap();
+        scene.ledger.set_last(&pull(1), &LastStep::of_repository(Step::Qa)).unwrap();
         assert_eq!(scene.reach(), Step::Merge);
     }
 

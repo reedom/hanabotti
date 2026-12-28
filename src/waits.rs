@@ -758,7 +758,8 @@ mod tests {
         let task = ledger.board().unwrap().iter().find(|card| card.id == begun).unwrap().about.tasks[0].id;
         ledger.start_task(session, task, 9, 2).unwrap();
         ledger.close_work(ended, 3).unwrap().unwrap();
-        let sql = format!("UPDATE tasks SET state = 'stopped'; {UNDO} PRAGMA user_version = 52;");
+        let sql =
+            format!("UPDATE tasks SET state = 'stopped'; {} {UNDO} PRAGMA user_version = 52;", crate::last_step::UNDO);
         ledger.connection.execute_batch(&sql).unwrap();
         drop(ledger);
         for _ in 0..2 {

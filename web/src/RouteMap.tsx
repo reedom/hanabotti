@@ -1,4 +1,4 @@
-import { type CSSProperties, type FocusEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type FocusEvent, Fragment, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { type OnReport, useTimes } from "./api";
 import { isInApp } from "./bridge";
 import { Face, type Look, Node, SmallFace } from "./Face";
@@ -12,8 +12,9 @@ import { isWithin, STEPS } from "./labels";
 import type { MapPlace } from "./Columns";
 import { Details, OneTask } from "./OneTask";
 import { isSame, type Pick, type Picked, textOf } from "./pick";
-import { choicesOf } from "./pullRows";
+import { choicesOf, limitOf } from "./pullRows";
 import { PullRange, ReachOfBuild } from "./Pulls";
+import { RangeLimit } from "./RangeLimit";
 import { ReachOfTask } from "./ReachPicker";
 import { type Bay, endOfRange, type Group, type Heights, heightsOf, keyOf, placesIn, rangeText, type Route, routeOf, type Row, type Stop, stopOf, type TaskMark } from "./route";
 import { TIME_ROW_HEIGHT, TimeAxis, TimeKey, TimeLines } from "./TimeMap";
@@ -308,8 +309,14 @@ function RouteSection({ route, build, pulls, board, workspace, now, place, picke
     const own = stops.filter(({ pull }) => pull.state !== "closed" && (!row || row.task.pulls.includes(keyOf(pull))));
     if (row && own.length === 0) return row.task.state === "done" ? null : <ReachOfTask task={row.task} all={reach} onError={onError} />;
     // In the browser, the line about the pull request says how far it goes.
-    const open = isInApp() ? own.flatMap(({ pull }) => ranges.pulls.find((one) => keyOf(one) === keyOf(pull) && choicesOf(one).length > 0) ?? []) : [];
-    return open.length === 0 ? null : open.map((pull) => <PullRange key={keyOf(pull)} name={`#${pull.number} を自動で進める範囲`} pull={pull} all={build.about.reach} ranges={ranges} />);
+    const hasButtons = (pull: PullCard) => isInApp() && choicesOf(pull).length > 0;
+    const shown = own.flatMap(({ pull }) => ranges.pulls.find((one) => keyOf(one) === keyOf(pull) && (hasButtons(one) || limitOf(one))) ?? []);
+    return shown.length === 0 ? null : shown.map((pull) => (
+      <Fragment key={keyOf(pull)}>
+        {hasButtons(pull) && <PullRange name={`#${pull.number} を自動で進める範囲`} pull={pull} all={build.about.reach} ranges={ranges} />}
+        <RangeLimit pull={pull} name={`#${pull.number}`} />
+      </Fragment>
+    ));
   };
   const toggle = (next: Pick) => onPick(picked && isSame(picked.pick, next) ? null : next);
   const list = (some: Group[]) => (

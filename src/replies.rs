@@ -561,6 +561,7 @@ mod tests {
             .connection
             .execute_batch(
                 &[
+                    crate::last_step::UNDO,
                     crate::waits::UNDO,
                     crate::failures::UNDO,
                     crate::topics::UNDO,
@@ -611,7 +612,8 @@ mod tests {
         ledger
             .connection
             .execute_batch(&format!(
-                "{} {} {} {} {} {} {} {} {} {} {} {} {UNDO} PRAGMA user_version = 31;",
+                "{} {} {} {} {} {} {} {} {} {} {} {} {} {UNDO} PRAGMA user_version = 31;",
+                crate::last_step::UNDO,
                 crate::waits::UNDO,
                 crate::failures::UNDO,
                 crate::topics::UNDO,

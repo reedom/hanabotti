@@ -7,6 +7,7 @@ kusara:
     - src/monitor.rs
     - src/delivery.rs
     - src/reach.rs
+    - src/last_step.rs
     - src/moving.rs
     - src/github.rs
     - src/without_ci.rs
@@ -14,6 +15,7 @@ kusara:
     - src/renaming.rs
     - web/src/changes.ts
     - web/src/PullChanges.tsx
+    - web/src/RangeLimit.tsx
 ---
 
 # PR の登録からマージまで
@@ -70,7 +72,23 @@ flowchart LR
     pull["pull<br>PR の作成"] --> merge["merge<br>マージ"] --> dev["dev<br>dev 環境での確認"] --> qa["qa<br>QA 環境での確認"]
 ```
 
-範囲は PR ごとに持ち、オーナーが画面で変える。画面は PR ごとの範囲を 1 回の `POST /api/reach` で送り、1 件でも変えられなければ、どれも変わらない。これから作る PR の範囲は、実装の仕事が別に持つ（全体の範囲）。作業だけの範囲も選べる（[個別に選んだ範囲](#個別に選んだ範囲)）。範囲の終わりまで来た PR は完了とし、先へ進めてよいかは聞かない。設定の `last` と `safe_paths` は、だれも越えられない上限を決める。dev と qa では、エージェントが環境を確かめ、`hanabotti pr done` で結果を書く。問題は無くても確かめていない点があれば `--unchecked` で分けて書き、環境が無いなどの理由で確かめていなければ `--not-checked` で理由を書く。`--not-checked` でも次の段階へ進むが、画面と通知では、確認が済んだとは書かない。PR にチケットがあれば、確認が 1 つ済むたびに、結果をそのチケットへのコメントとして `hanabotti draft` で出す。dev の結果は、QA 環境やほかのチケットの確認を待たない。確認していない段階では出さない。
+範囲は PR ごとに持ち、オーナーが画面で変える。画面は PR ごとの範囲を 1 回の `POST /api/reach` で送り、1 件でも変えられなければ、どれも変わらない。これから作る PR の範囲は、実装の仕事が別に持つ（全体の範囲）。作業だけの範囲も選べる（[個別に選んだ範囲](#個別に選んだ範囲)）。範囲の終わりまで来た PR は完了とし、先へ進めてよいかは聞かない。設定の `last` と `safe_paths` は、だれも越えられない上限を決める（[設定が決める上限](#設定が決める上限)）。dev と qa では、エージェントが環境を確かめ、`hanabotti pr done` で結果を書く。問題は無くても確かめていない点があれば `--unchecked` で分けて書き、環境が無いなどの理由で確かめていなければ `--not-checked` で理由を書く。`--not-checked` でも次の段階へ進むが、画面と通知では、確認が済んだとは書かない。PR にチケットがあれば、確認が 1 つ済むたびに、結果をそのチケットへのコメントとして `hanabotti draft` で出す。dev の結果は、QA 環境やほかのチケットの確認を待たない。確認していない段階では出さない。
+
+### 設定が決める上限
+
+GitHub を読むたびに、PR がどの段階まで進めるかを、設定と変更したファイルから決め直す。段階は `last` に、理由は `last_reason` に持つ。理由は保存し、画面と `hanabotti status` が同じものを出す。`pr add` と `work add --pull` の返事にも、上限のある PR だけ `last` と `last_reason` が付く。
+
+| `last_reason` の `kind` | 止まる理由 | 進めるには |
+| --- | --- | --- |
+| `settings` | 設定の `last` が、このリポジトリの最後の段階を決めている | `last` を直す。PR の作成までなら、GitHub でマージしてもよい |
+| `outside` | `safe_paths` の外のファイルを変えている。初めの 3 件の `paths` と、全部の数の `count` が付く | GitHub でマージするか、`safe_paths` に足す |
+| `renamed` | 名前を変えたファイルがある。GitHub は元の場所を返さないので、`safe_paths` の中だけの変更か確かめられない | GitHub でマージする |
+| `too_many` | 変更したファイルが多く、GitHub の 1 回の返事に収まらない | GitHub でマージする |
+| `unread` | GitHub が、変更したファイルをまだ返していない | 読めるまで待つ |
+
+- 最後の段階が PR の作成なら、ファイルにかかわらず `settings` とする。`safe_paths` を直しても進めないため。
+- 設定を直してサービスを起動し直すと、次に GitHub を読んだときに上限が変わり、範囲を選べるようになる。
+- エージェントは、上限のある PR の範囲を変えてほしいとは頼まない。オーナーも画面では越えられないため。マージが要るときは、上限の理由と、GitHub でのマージか設定の変更が要ることを書いて聞く。
 
 ### 個別に選んだ範囲
 
@@ -207,4 +225,4 @@ PR の行を開くか、質問のカードのリンクを押すと、「何が�
 
 ## 関係するファイル
 
-`src/monitor.rs`（25 秒ごとの確認とマージ）、`src/delivery.rs`（段階と、止める条件）、`src/reach.rs`（範囲をだれが選んだか）、`src/moving.rs`（別の仕事へ移すこと）、`src/github.rs`（読み取りとマージの依頼）、`src/without_ci.rs`（CI の無いリポジトリ）、`src/changes.rs` と `web/src/PullChanges.tsx`（何が変わったか）、`src/renaming.rs`（リポジトリの名前の変更）
+`src/monitor.rs`（25 秒ごとの確認とマージ）、`src/delivery.rs`（段階と、止める条件）、`src/reach.rs`（範囲をだれが選んだか）、`src/last_step.rs`（上限の理由）、`src/moving.rs`（別の仕事へ移すこと）、`src/github.rs`（読み取りとマージの依頼）、`src/without_ci.rs`（CI の無いリポジトリ）、`src/changes.rs` と `web/src/PullChanges.tsx`（何が変わったか）、`src/renaming.rs`（リポジトリの名前の変更）

@@ -14,8 +14,9 @@ import { Linked, LinksOf } from "./Linked";
 import { changedOn } from "./projects";
 import { clock, repoColor } from "./PullRow";
 import {
-  choicesOf, chosenRangeOf, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, isGoing, keyOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf, wordsOf,
+  choicesOf, chosenRangeOf, endedAt, type GroupKind, groupsOf, heldByLimit, isDoubtful, isFound, isGoing, keyOf, limitOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf, wordsOf,
 } from "./pullRows";
+import { RangeLimit } from "./RangeLimit";
 import { ownOptions, reachOptions, ReachOfLater, type ReachWish, Segments } from "./ReachPicker";
 import { rangeText } from "./route";
 import { MarkShape, StepMark } from "./StepMark";
@@ -41,14 +42,18 @@ function GoBack({ onPress, home }: { onPress: () => void; home: () => HTMLElemen
 export function ReachOfBuild({ build, ranges, onError }: { build: WorkCard; ranges: Ranges; onError: OnReport }) {
   const box = useRef<HTMLDivElement>(null);
   const reach = build.about.reach;
-  const going = ranges.pulls.filter((pull) => isGoing(pull) && (ranges.heldIn(pull) ?? "going") === "going" && choicesOf(pull).length > 0);
-  const shared = going.filter((pull) => pull.reach_by === "work");
+  const everyGoing = ranges.pulls.filter((pull) => isGoing(pull) && (ranges.heldIn(pull) ?? "going") === "going");
+  const hasLimits = everyGoing.some((pull) => pull.reach_by === "work" && limitOf(pull) !== null);
+  const going = everyGoing.filter((pull) => choicesOf(pull).length > 0);
   const { said } = ranges;
   if (reach === null) return null;
   return (
     <div ref={box}>
       <ReachOfLater build={build} onError={onError}>
         {(wish) => {
+          const limited = heldByLimit(everyGoing, wish);
+          const common = going.filter((pull) => pull.reach_by === "work");
+          const shared = common.filter((pull) => !limited.includes(pull));
           const isShown = shared.some((pull) => nearest(pull, wish) !== pull.reach);
           const isSaid = said?.row === null && said.reach === wish;
           return (
@@ -65,7 +70,8 @@ export function ReachOfBuild({ build, ranges, onError }: { build: WorkCard; rang
                   進行中の {shared.length} 件も同じにする
                 </button>
               )}
-              {going.length > 0 && <span className="muted same-not" data-shown={shared.length < going.length && (isShown || isSaid)}>個別に選んだ {going.length - shared.length} 件は変えない</span>}
+              {going.length > 0 && <span className="muted same-not" data-shown={common.length < going.length && (isShown || isSaid)}>個別に選んだ {going.length - common.length} 件は変えない</span>}
+              {hasLimits && <span className="muted" data-shown={limited.length > 0}>進行中の {limited.length} 件は、上限があるので変わらない</span>}
             </>
           );
         }}
@@ -126,13 +132,13 @@ function Details({ pull, asked, isStuck, isEnded, now, all, ranges, children }: 
   const states = [
     ...(isOpen && !isEnded ? [...troublesOf(pull), ...notesOf({ ...pull, doing: "" }, clock)] : [...pullLabels(pull).map(({ text }) => text), end?.text, ...(isEnded ? [] : notesOf({ ...pull, doing: "" }, clock))]),
     end?.note,
-    isOpen && !isEnded && pull.checked_at !== null && pull.last !== "qa" && `設定により、自動では${STEP_NAMES[pull.last]}までしか進まない`,
   ].filter((text) => typeof text === "string");
   return (
     <div className="pull-details">
       {ranges && choices.length > 0 ? (
         <PullRange name="自動で進む範囲" pull={pull} all={all} ranges={ranges}>{children}</PullRange>
-      ) : !isEnded && isGoing(pull) && <p>{rangeText(pull)}</p>}
+      ) : !isEnded && isGoing(pull) && (choices.length > 0 || !limitOf(pull)) && <p>{rangeText(pull)}</p>}
+      {!isEnded && <RangeLimit pull={pull} />}
       <dl>
         {isOpen && !isEnded && pull.needs_user && (
           <><dt>止まっている</dt><dd>{isStuck ? "2 回直しても通らず、回答待ち" : "エージェントは止まっている。あなたが確認中"}</dd></>

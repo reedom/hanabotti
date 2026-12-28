@@ -22,6 +22,7 @@ pub mod guard;
 pub mod history;
 pub mod hold;
 pub mod hook;
+pub mod last_step;
 pub mod ledger;
 pub mod limits;
 pub mod linear;

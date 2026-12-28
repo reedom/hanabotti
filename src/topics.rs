@@ -482,7 +482,8 @@ mod tests {
         ledger
             .connection
             .execute_batch(&format!(
-                "{} {} {UNDO} PRAGMA user_version = 43;",
+                "{} {} {} {UNDO} PRAGMA user_version = 43;",
+                crate::last_step::UNDO,
                 crate::waits::UNDO,
                 crate::failures::UNDO
             ))

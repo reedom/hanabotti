@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::build;
 use crate::history;
+use crate::last_step::{LastReason, LastStep};
 use crate::ledger::{
     CheckState, DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus, insert_pull, save_status,
 };
@@ -87,15 +88,18 @@ fn is_inside(path: &str, folder: &str) -> bool {
 }
 
 impl Policy {
-    pub fn last_for(&self, status: Option<&PullStatus>) -> Step {
-        let Some(safe) = &self.safe_paths else {
-            return self.last;
+    pub fn last_for(&self, status: &PullStatus) -> LastStep {
+        let of_repository = LastStep::of_repository(self.last);
+        // Where the repository ends with the pull request, other files would not let it go further.
+        let Some(safe) = self.safe_paths.as_ref().filter(|_| self.last != Step::Pull) else {
+            return of_repository;
         };
-        let paths = status.and_then(|status| status.paths.as_ref());
-        let is_safe = paths.is_some_and(|paths| {
-            !paths.is_empty() && paths.iter().all(|path| safe.iter().any(|folder| is_inside(path, folder)))
-        });
-        if is_safe { self.last } else { Step::Pull }
+        let Some(paths) = status.paths.as_ref().filter(|paths| !paths.is_empty()) else {
+            return LastStep::at_the_pull(status.unlisted.map_or(LastReason::Unread, LastReason::from));
+        };
+        let is_safe = |path: &str| safe.iter().any(|folder| is_inside(path, folder));
+        let outside: Vec<&String> = paths.iter().filter(|path| !is_safe(path)).collect();
+        if outside.is_empty() { of_repository } else { LastStep::at_the_pull(LastReason::outside(&outside)) }
     }
 }
 
@@ -105,13 +109,13 @@ pub struct NewPull {
     pub ticket: Option<String>,
     pub reach: Step,
     pub by: ReachBy,
-    pub last: Step,
+    pub last: LastStep,
 }
 
 impl NewPull {
     /// Goes no further than its creation until somebody says so.
     pub fn new(pull: PullKey, ticket: Option<String>) -> NewPull {
-        NewPull { pull, ticket, reach: Step::Pull, by: ReachBy::Work, last: Step::Qa }
+        NewPull { pull, ticket, reach: Step::Pull, by: ReachBy::Work, last: LastStep::of_repository(Step::Qa) }
     }
 }
 
@@ -914,10 +918,11 @@ impl Ledger {
         self.set_reaches(&pulls.iter().map(change).collect::<Vec<_>>(), now)
     }
 
-    pub fn set_last(&mut self, pull: &PullKey, last: Step) -> Result<()> {
+    pub fn set_last(&mut self, pull: &PullKey, last: &LastStep) -> Result<()> {
         self.connection.execute(
-            "UPDATE pulls SET last = ?3 WHERE repo = ?1 AND number = ?2 AND last <> ?3",
-            params![pull.repo, pull.number, word(&last)?],
+            "UPDATE pulls SET last = ?3, last_reason = ?4
+             WHERE repo = ?1 AND number = ?2 AND (last <> ?3 OR last_reason IS NOT ?4)",
+            params![pull.repo, pull.number, word(&last.last)?, last.reason_text()?],
         )?;
         Ok(())
     }
@@ -936,7 +941,7 @@ impl Ledger {
         &mut self,
         session: i64,
         pull: &PullKey,
-        last: Step,
+        last: LastStep,
         created_at: &str,
         like: &PullKey,
         tasks: &[i64],
@@ -1141,6 +1146,7 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ledger::Unlisted;
     use crate::ledger::tests::{ledger, pull, status};
     use crate::questions::QuestionState;
 
@@ -1183,7 +1189,8 @@ mod tests {
         ledger
             .connection
             .execute_batch(&format!(
-                "{}{}{}{}{}{}{}{}{}{UNDO} PRAGMA user_version = 37;",
+                "{}{}{}{}{}{}{}{}{}{}{UNDO} PRAGMA user_version = 37;",
+                crate::last_step::UNDO,
                 crate::waits::UNDO,
                 crate::failures::UNDO,
                 crate::topics::UNDO,
@@ -1205,7 +1212,7 @@ mod tests {
     #[test]
     fn reach_cannot_pass_the_last_step() {
         let (_directory, mut ledger, _) = started();
-        ledger.set_last(&pull(1), Step::Merge).unwrap();
+        ledger.set_last(&pull(1), &LastStep::of_repository(Step::Merge)).unwrap();
         assert_eq!((card(&ledger).reach, card(&ledger).last), (Step::Merge, Step::Merge));
         assert!(matches!(ledger.set_reach(&[pull(1)], Step::Dev, 3).unwrap(), Err(Refused::Invalid(_))));
         ledger.set_reach(&[pull(1)], Step::Pull, 3).unwrap().unwrap();
@@ -1225,11 +1232,13 @@ mod tests {
             safe_paths: Some(vec!["apps/*/overlays/dev".into(), "apps/*/overlays/qa".into(), "".into()]),
             ..Policy::default()
         };
-        let last = |paths: Option<&[&str]>| {
+        let look = |paths: Option<&[&str]>, unlisted| {
             let paths = paths.map(|paths| paths.iter().map(|path| path.to_string()).collect());
-            policy.last_for(Some(&PullStatus { paths, ..status("a", &[]) }))
+            PullStatus { paths, unlisted, ..status("a", &[]) }
         };
-        assert_eq!(last(Some(&["apps/a/overlays/dev/x.yaml", "apps/b/overlays/qa/x/y.yaml"])), Step::Qa);
+        let last = |paths: &[&str]| policy.last_for(&look(Some(paths), None));
+        let safe = "apps/a/overlays/dev/x.yaml";
+        assert_eq!(last(&[safe, "apps/b/overlays/qa/x/y.yaml"]), LastStep { last: Step::Qa, reason: None });
         for other in [
             "apps/a/base/x.yaml",
             "apps/a/overlays/dev",
@@ -1237,10 +1246,50 @@ mod tests {
             "apps/a/overlays/prd/apps/a/overlays/dev/x.yaml",
             "live/apps/a/overlays/dev/x.yaml",
         ] {
-            assert_eq!(last(Some(&["apps/a/overlays/dev/x.yaml", other])), Step::Pull, "{other}");
+            let reason = LastReason::Outside { paths: vec![other.into()], count: 1 };
+            assert_eq!(last(&[safe, other]), LastStep { last: Step::Pull, reason: Some(reason) });
         }
-        assert_eq!((last(Some(&[])), last(None), policy.last_for(None)), (Step::Pull, Step::Pull, Step::Pull));
-        assert_eq!(Policy::default().last_for(None), Step::Qa);
+        let first = LastReason::Outside { paths: vec!["1".into(), "2".into(), "3".into()], count: 5 };
+        assert_eq!(last(&["1", "2", safe, "3", "4", "5"]).reason, Some(first));
+        assert_eq!(last(&[]), LastStep::at_the_pull(LastReason::Unread));
+        for (unlisted, reason) in [
+            (None, LastReason::Unread),
+            (Some(Unlisted::Renamed), LastReason::Renamed),
+            (Some(Unlisted::TooMany), LastReason::TooMany),
+        ] {
+            assert_eq!(policy.last_for(&look(None, unlisted)), LastStep::at_the_pull(reason));
+        }
+    }
+
+    #[test]
+    fn repository_can_end_earlier_than_its_files_allow() {
+        let status = PullStatus { paths: Some(vec!["docs/a.md".into()]), ..status("a", &[]) };
+        let last = |last, safe: Option<&str>| {
+            let safe_paths = safe.map(|folder| vec![folder.to_string()]);
+            let LastStep { last, reason } = Policy { last, safe_paths, ..Policy::default() }.last_for(&status);
+            (last, reason)
+        };
+        let outside = LastReason::Outside { paths: vec!["docs/a.md".into()], count: 1 };
+        assert_eq!(last(Step::Qa, None), (Step::Qa, None));
+        assert_eq!(last(Step::Merge, None), (Step::Merge, Some(LastReason::Settings)));
+        assert_eq!(last(Step::Merge, Some("docs")), (Step::Merge, Some(LastReason::Settings)));
+        assert_eq!(last(Step::Merge, Some("src")), (Step::Pull, Some(outside)));
+        // Another folder in `safe_paths` would not help.
+        assert_eq!(last(Step::Pull, Some("src")), (Step::Pull, Some(LastReason::Settings)));
+    }
+
+    #[test]
+    fn reason_goes_when_the_settings_let_the_pull_go_on() {
+        let (_directory, mut ledger, _) = started();
+        let end = |ledger: &Ledger| (card(ledger).last, card(ledger).last_reason);
+        assert_eq!(end(&ledger), (Step::Qa, None));
+        ledger.set_last(&pull(1), &LastStep::at_the_pull(LastReason::Unread)).unwrap();
+        assert_eq!(end(&ledger), (Step::Pull, Some(LastReason::Unread)));
+        // The same step for another reason.
+        ledger.set_last(&pull(1), &LastStep::at_the_pull(LastReason::Renamed)).unwrap();
+        assert_eq!(end(&ledger), (Step::Pull, Some(LastReason::Renamed)));
+        ledger.set_last(&pull(1), &LastStep::of_repository(Step::Qa)).unwrap();
+        assert_eq!(end(&ledger), (Step::Qa, None));
     }
 
     #[test]
@@ -1433,6 +1482,7 @@ mod tests {
             .connection
             .execute_batch(
                 &[
+                    crate::last_step::UNDO,
                     crate::waits::UNDO,
                     crate::failures::UNDO,
                     crate::topics::UNDO,

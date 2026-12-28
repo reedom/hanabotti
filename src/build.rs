@@ -2071,7 +2071,16 @@ pub(crate) mod tests {
         let (_directory, mut ledger, _, session) = building();
         add(&mut ledger, session, 1, &[]).unwrap();
         ledger.connection.execute("UPDATE works SET reach = 'pull' WHERE id = 2", []).unwrap();
-        ledger.add_pull_like(session, &pull(2), Step::Qa, "2999-01-01T00:00:00Z", &pull(1), &[]).unwrap();
+        ledger
+            .add_pull_like(
+                session,
+                &pull(2),
+                crate::last_step::LastStep::of_repository(Step::Qa),
+                "2999-01-01T00:00:00Z",
+                &pull(1),
+                &[],
+            )
+            .unwrap();
         assert_eq!(ledger.board().unwrap()[1].pulls[1].reach, Step::Pull);
     }
 
@@ -2318,6 +2327,7 @@ pub(crate) mod tests {
             .connection
             .execute_batch(
                 &[
+                    crate::last_step::UNDO,
                     crate::waits::UNDO,
                     crate::failures::UNDO,
                     crate::topics::UNDO,
@@ -2589,7 +2599,7 @@ pub(crate) mod tests {
         let own = NewTask { title: "Hand over".into(), waits_for, ..NewTask::default() };
         let own = ledger.add_task(1, &own, 2).unwrap();
         let task = task(&mut ledger, build, &[], &[]);
-        let new = NewPull { reach: Step::Qa, last: Step::Qa, ..NewPull::new(pull(1), None) };
+        let new = NewPull { reach: Step::Qa, ..NewPull::new(pull(1), None) };
         ledger.add_build_pull(build, &new, "2999-01-01T00:00:00Z", &[], &[]).unwrap();
         ledger.save_status(&pull(1), &PullStatus { state: PullState::Merged, ..status("a", &[]) }, &[], 3).unwrap();
         ledger.read_inbox(project, 3).unwrap();
@@ -2624,7 +2634,7 @@ pub(crate) mod tests {
     fn open_pull_has_ended_when_only_the_user_goes_on_with_it() {
         let (_directory, mut ledger, _, build, _) = nearly_ended();
         ledger.set_done(&pull(1), Step::Qa).unwrap();
-        let new = NewPull { reach: Step::Pull, last: Step::Qa, ..NewPull::new(pull(2), None) };
+        let new = NewPull { reach: Step::Pull, ..NewPull::new(pull(2), None) };
         ledger.add_build_pull(build, &new, "2999-01-01T00:00:00Z", &[], &[]).unwrap();
         ledger.save_status(&pull(2), &status("b", &[]), &[], 5).unwrap();
         let has_ended = |ledger: &Ledger| delivery::have_all_ended(&ledger.connection, 2).unwrap();
@@ -2641,7 +2651,7 @@ pub(crate) mod tests {
     fn project_hears_of_an_end_before_the_merge() {
         let (_directory, mut ledger, project, build, own) = nearly_ended();
         ledger.set_done(&pull(1), Step::Qa).unwrap();
-        let new = NewPull { reach: Step::Pull, last: Step::Qa, ..NewPull::new(pull(2), None) };
+        let new = NewPull { reach: Step::Pull, ..NewPull::new(pull(2), None) };
         ledger.add_build_pull(build, &new, "2999-01-01T00:00:00Z", &[], &[]).unwrap();
         ledger.save_status(&pull(2), &status("b", &[]), &[], 5).unwrap();
         let waits_for = &[waits::WaitsFor::Pull(pull(2).to_string())];

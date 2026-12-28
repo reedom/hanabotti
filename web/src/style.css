@@ -2059,6 +2059,17 @@ li[data-kind="going"] .step-track {
   gap: 6px 10px;
 }
 
+.range-limit {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.range-limit ul {
+  margin: 0;
+  padding-left: 1.4em;
+}
+
 .pull-details dl,
 .pull-details dl > div {
   display: grid;
