@@ -78,6 +78,8 @@ pub enum Scene {
     S8,
     /// Two questions of one project wait.
     S9,
+    /// The tasks run, while another project waits for the user. For the picture at the top of the README.
+    S10,
 }
 
 impl Scene {
@@ -92,7 +94,8 @@ impl Scene {
             "S7" => Scene::S7,
             "S8" => Scene::S8,
             "S9" => Scene::S9,
-            _ => bail!("no scene {name}. The scenes are S1 to S9"),
+            "S10" => Scene::S10,
+            _ => bail!("no scene {name}. The scenes are S1 to S10"),
         })
     }
 }
@@ -253,7 +256,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
     let count = match scene {
         Scene::Whole => 0,
         Scene::S1 | Scene::S3 | Scene::S9 => 1,
-        Scene::S2 => 2,
+        Scene::S2 | Scene::S10 => 2,
         Scene::S4 => 4,
         Scene::S5 | Scene::S6 | Scene::S7 | Scene::S8 => 5,
     };
@@ -276,7 +279,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
         Scene::Whole => {
             [Cue::Gather, Cue::Review, Cue::Draft, Cue::AnswerInSlack, Cue::SecondPull, Cue::PassCheck].into()
         }
-        Scene::S2 | Scene::S3 | Scene::S9 => later(0).collect(),
+        Scene::S2 | Scene::S3 | Scene::S9 | Scene::S10 => later(0).collect(),
         Scene::S1 => std::iter::once(Cue::Ask).chain(later(0)).collect(),
         Scene::S4 | Scene::S5 => later(2).collect(),
         Scene::S6 | Scene::S7 => [Cue::AnswerInSlack].into(),
@@ -284,7 +287,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
     };
     match scene {
         Scene::S6 => await_answer(play, now)?,
-        Scene::S7 => draft(play, now - 4 * MINUTE)?,
+        Scene::S7 | Scene::S10 => draft(play, now - 4 * MINUTE)?,
         Scene::S8 => ask_for_login(play, now)?,
         _ => {}
     }
