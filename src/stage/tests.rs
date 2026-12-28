@@ -469,6 +469,28 @@ async fn the_whole_story_goes_from_the_goal_to_the_end() {
 }
 
 #[tokio::test]
+async fn threads_go_on_side_by_side() {
+    let mut film = Film::start(Scene::S4).await;
+    let main = film.work(MAIN).id;
+    let threads = |film: &Film| -> Vec<(String, bool)> {
+        let topics = film.play.ledger().topics(main).unwrap();
+        topics.into_iter().map(|topic| (topic.title, topic.unanswered.is_some())).collect()
+    };
+    let is_idle = |film: &Film| film.work(MAIN).session.unwrap().is_idle;
+    film.instruct(MAIN, "CSV にも担当者の列を足せますか");
+    film.wait(5).await;
+    film.instruct(MAIN, "並び順は、日付の新しい順にしたい");
+    film.wait(8).await;
+    let [(sorting, false), (columns, true)] = &threads(&film)[..] else { panic!("{:?}", threads(&film)) };
+    assert_eq!(sorting, "一覧の並び順");
+    assert!(columns.starts_with("CSV にも"));
+    assert!(!is_idle(&film), "it still looks up the columns");
+    film.wait(45).await;
+    assert!(threads(&film).contains(&("CSV の担当者の列".into(), false)));
+    assert!(is_idle(&film));
+}
+
+#[tokio::test]
 async fn words_that_no_script_knows_get_an_answer() {
     let mut film = Film::start(Scene::S7).await;
     film.instruct(COPIES, "ところで、明日の天気は？");

@@ -61,6 +61,8 @@ pub(super) struct Play {
     pub(super) cast: story::Cast,
     /// The pull requests as of the last look.
     seen: Vec<PullCard>,
+    /// The agents that look something up in the background, so their turn goes on when they have answered other things.
+    looking_up: HashSet<i64>,
     is_moving: bool,
     pub(super) failures: Vec<String>,
 }
@@ -78,6 +80,7 @@ impl Play {
             closed_tabs: HashSet::new(),
             cast: story::Cast::default(),
             seen: vec![],
+            looking_up: HashSet::new(),
             is_moving: true,
             failures: vec![],
         }
@@ -237,6 +240,10 @@ impl Play {
                 }
             }
             self.later(session.work, end, move |play, at| {
+                if play.looking_up.contains(&session.id) {
+                    play.busy.remove(&session.id);
+                    return Ok(());
+                }
                 play.end_turn(session.id, at)?;
                 play.call_ready(session.work, session.id, at)
             });
@@ -345,6 +352,18 @@ impl Play {
                 at,
             )
         });
+    }
+
+    /// The agent hears of other things until then, and its turn goes on.
+    pub(super) fn look_up(&mut self, work: i64, until: i64) -> Result<()> {
+        let session = self.session(work)?;
+        self.looking_up.insert(session);
+        self.later(work, until, move |play, at| {
+            play.looking_up.remove(&session);
+            // What it does besides ends the turn otherwise.
+            if play.busy.contains(&session) { Ok(()) } else { play.end_turn(session, at) }
+        });
+        Ok(())
     }
 
     pub(super) fn doing(&mut self, pull: &PullKey, text: &str, now: i64) -> Result<()> {
