@@ -5,6 +5,7 @@
   "packageManager": "pnpm@12.10.1",
   "scripts": {
     "make": "node make.ts",
+    "pictures": "node pictures.ts",
     "test": "node --test"
   },
   "dependencies": {

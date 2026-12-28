@@ -114,8 +114,19 @@ impl Film {
     }
 }
 
-const ALL: [Scene; 10] =
-    [Scene::Whole, Scene::S1, Scene::S2, Scene::S3, Scene::S4, Scene::S5, Scene::S6, Scene::S7, Scene::S8, Scene::S9];
+const ALL: [Scene; 11] = [
+    Scene::Whole,
+    Scene::S1,
+    Scene::S2,
+    Scene::S3,
+    Scene::S4,
+    Scene::S5,
+    Scene::S6,
+    Scene::S7,
+    Scene::S8,
+    Scene::S9,
+    Scene::S10,
+];
 
 #[tokio::test]
 async fn each_scene_starts_the_same_every_time_and_without_a_notice() {
@@ -342,6 +353,25 @@ fn starts_all_tasks_once(film: &Film) {
 }
 
 #[tokio::test]
+async fn s10_one_project_works_while_another_waits() {
+    let mut film = Film::start(Scene::S10).await;
+    let is_all_running = |film: &Film| {
+        let build = film.work(BUILD);
+        build.session.and_then(|session| session.subagents).map(|running| running.len()) == Some(4)
+    };
+    assert!(is_all_running(&film));
+    let open = film.open_questions();
+    assert_eq!(
+        open.iter().map(|question| question.work).collect::<Vec<_>>(),
+        [film.work("請求書の控えを自動で送る").id]
+    );
+
+    film.wait(60).await;
+    assert!(is_all_running(&film), "the picture needs both for as long as it takes");
+    assert_eq!(film.open_questions().len(), 1);
+}
+
+#[tokio::test]
 async fn the_whole_story_goes_from_the_goal_to_the_end() {
     let mut film = Film::start(Scene::Whole).await;
     let concierge =
@@ -523,7 +553,7 @@ fn the_command_reads_its_words() {
     assert_eq!(parsed("start s4 --no-app --port 50000 --folder /x"), Some((action, Some("/x".into()))));
     assert_eq!(parsed("next"), Some((Action::Next, None)));
     assert_eq!(parsed("stop --folder /x"), Some((Action::Stop, Some("/x".into()))));
-    for wrong in ["", "start S10", "start --port", "start S1 S2", "next --port 1", "stop --no-app", "begin"] {
+    for wrong in ["", "start S11", "start --port", "start S1 S2", "next --port 1", "stop --no-app", "begin"] {
         assert_eq!(parsed(wrong), None, "{wrong}");
     }
 }
