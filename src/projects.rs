@@ -11,6 +11,7 @@ use crate::history;
 use crate::ledger::{Ledger, PullKey};
 use crate::linear::{self, Ticket};
 use crate::questions::{Author, QuestionKind, from_word, word};
+use crate::reach::ReachBy;
 use crate::resume::{Hindrance, Stage};
 use crate::workspace;
 
@@ -35,7 +36,7 @@ fn read_word<T: DeserializeOwned>(value: ValueRef<'_>) -> FromSqlResult<T> {
     from_word(value.as_str()?.to_string()).map_err(|error| FromSqlError::Other(error.into()))
 }
 
-stored_as_word!(WorkKind, Phase, TaskState, NoteKind, Turn, Author, Step, Stage, Hindrance);
+stored_as_word!(WorkKind, Phase, TaskState, NoteKind, Turn, Author, Step, ReachBy, Stage, Hindrance);
 
 const CONCIERGE: &str = "総合コンシェルジュ";
 
@@ -121,6 +122,8 @@ pub struct Task {
     pub ahead: Option<i64>,
     /// A place is kept for it, and its agent has been told.
     pub is_called: bool,
+    /// How far the user lets its pull request go. None when that is as far as the rest.
+    pub reach: Option<Step>,
     #[cfg_attr(test, ts(type = "number"))]
     pub updated_at: i64,
 }
@@ -376,7 +379,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
                  (SELECT json_group_array(key) FROM (SELECT key FROM task_tickets WHERE task = tasks.id ORDER BY rowid)),
                  (SELECT json_group_array(repo || '#' || number) FROM
                      (SELECT repo, number FROM task_pulls WHERE task = tasks.id ORDER BY repo, number)),
-                 kept_by IS NOT NULL
+                 kept_by IS NOT NULL, reach
              FROM tasks WHERE work = ?1 ORDER BY id",
             work,
             |row| {
@@ -393,6 +396,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
                     tickets: read_list(row, 9)?,
                     pulls: read_list(row, 10)?,
                     is_called: row.get(11)?,
+                    reach: row.get(12)?,
                 })
             },
         )?,

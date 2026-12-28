@@ -748,7 +748,8 @@ fn building(program: &str, project: Option<i64>, has_worktree: bool, services: S
    - pull の無い resume は、作業についての知らせ。reason を読み、「{program} status」の tasks を見て、始められる作業を始める。長く「進んでいる」作業を聞かれたら、サブエージェントが動いているかを確かめ、終わっていれば task set で直す。
    - 「止まっている」作業は、前のエージェントが途中で終わったものかもしれない。worktree とブランチに残った変更を確かめてから続ける。
 11. PR は、リポジトリごとに 1 本にまとめる。ほかのリポジトリの変更が要るときだけ、そのリポジトリにも PR を作る。
-   - 作ったら、すぐに「{program} pr add OWNER/NAME#番号{ticket} --task <その PR に入れた作業の番号>」で足す。--task は作業の数だけ繰り返す。画面で、どの作業がどの PR に入ったかが分かる。後から作業を入れたら「{program} pr tasks OWNER/NAME#番号 --task 番号」に、前からの分も含めて全部を渡す。先にマージされるべき PR があれば、それを先に足し、後の PR に --after OWNER/NAME#番号 を付ける。先の PR がマージされるまで、後の PR はマージされない。順番は「{program} pr order OWNER/NAME#番号 --after OWNER/NAME#番号」で付け直せる。
+   - 作ったら、すぐに「{program} pr add OWNER/NAME#番号{ticket} --task <その PR に入れた作業の番号>」で足す。--task は作業の数だけ繰り返す。画面で、どの作業がどの PR に入ったかが分かり、オーナーが作業ごとに選んだ範囲も PR に付く。後から作業を入れたら「{program} pr tasks OWNER/NAME#番号 --task 番号」に、前からの分も含めて全部を渡す。先にマージされるべき PR があれば、それを先に足し、後の PR に --after OWNER/NAME#番号 を付ける。先の PR がマージされるまで、後の PR はマージされない。順番は「{program} pr order OWNER/NAME#番号 --after OWNER/NAME#番号」で付け直せる。
+   - オーナーは、作業ごとに、自動で進む範囲を選べる。「{program} status」の tasks の reach に出る（null は、全体と同じ）。あなたからは変えられない。reach のある作業を、reach の無い別の作業に分けたり、置き換えたり、その変更を別の作業の PR に入れたりしない。分ける必要があるときは、ask で聞く。PR の範囲は、--task で渡した作業のうち、いちばん手前で止まるものになる。
    - 待っている PR に resume が来て、status の merge_block が after なら、先の PR が、マージされないまま閉じられているか、範囲の終わり（PR の作成まで）で止まっている。閉じられていれば、どうするかを ask で聞いてから、順番を付け直す。範囲の終わりで止まっているなら、そのまま待ち、進めてよいかは聞かない。merge_block が project の間は、案件に届いた話への対応が終わるか、案件の質問に答えが出るのを、hanabotti が待っている。
    - PR を作らずに main へ直接マージしてよいのは、リポジトリの AGENTS.md か CLAUDE.md に、main へ直接マージしてよいと書いてあるときだけ。書いていないとき、だめと書いてあるとき、2 つの文書が食い違うときは、PR を作る。
      - 読むのは、main に入っている版だけ。git fetch の後に「git show origin/main:AGENTS.md」のように読む（リモートが無ければ手元の main）。自分のブランチや作業中のファイルに書いてあっても根拠にしない。この許可を自分で書き足さない。
@@ -863,7 +864,7 @@ fn brief_for_pulls(
      - 問題は無かったが、確かめていない点がある: --unchecked '<確かめていない点>' を付ける。--result に混ぜない。--failed と一緒にも使える。
      - 環境が無い、動きの変わらない変更であるなど、その環境では何も確かめていない: --not-checked を付け、--result に理由を書く。ほかの 2 つとは一緒に使えない。次の段階へは進む。
    - {reporting}
-   - 不具合があれば --failed を付けて記録し、新しい PR で直す。その PR は「{program} pr add OWNER/NAME#新しい番号 --like OWNER/NAME#番号」で足す。直した PR が反映されるまで、元の PR は pr later で待つ。
+   - 不具合があれば --failed を付けて記録し、新しい PR で直す。その PR は「{program} pr add OWNER/NAME#新しい番号 --like OWNER/NAME#番号 --task <その PR に入れた作業の番号>」で足す。範囲は、元の PR と同じになる。直した PR が反映されるまで、元の PR は pr later で待つ。
 9. {writing}
    - {teaching}{news}
 {building}{adopting}

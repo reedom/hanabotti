@@ -18,6 +18,7 @@ use crate::questions::{
     ACTION_DONE, ACTION_REFUSED, Answer, Author, Blocks, BuildPlan, Choice, Depth, NewQuestion, Prompt, PromptAnswer,
     QuestionKind, UserAction, UserActionKind, about_lesson,
 };
+use crate::reach::{ReachBy, ReachChange};
 use crate::store::{Action, Level, NewEvent, Source};
 
 const MINUTE: i64 = 60 * SECOND;
@@ -314,7 +315,12 @@ fn take(play: &mut Play, beat: Beat, now: i64) -> Result<()> {
         Beat::Widen => {
             let build = play.cast.build.context("no build yet")?;
             let mut ledger = play.ledger();
-            ledger.set_reaches(&[(list(), Step::Qa)], now)?.map_err(|_| anyhow::anyhow!("the reach was refused"))?;
+            ledger
+                .set_reaches(
+                    &[ReachChange { pull: list(), reach: Some(Step::Qa), by: ReachBy::Work, is_shared: false }],
+                    now,
+                )?
+                .map_err(|_| anyhow::anyhow!("the reach was refused"))?;
             ledger.set_build_reach(build, Step::Qa)?;
         }
     }

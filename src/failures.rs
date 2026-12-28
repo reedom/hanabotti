@@ -18,6 +18,8 @@ ALTER TABLE sessions ADD COLUMN go_ons INTEGER NOT NULL DEFAULT 0;
 /// that they go with this one.
 #[cfg(test)]
 pub(crate) const UNDO: &str = "
+ALTER TABLE tasks DROP COLUMN reach;
+ALTER TABLE pulls DROP COLUMN reach_by;
 DROP TABLE news;
 ALTER TABLE claudes DROP COLUMN settings;
 ALTER TABLE claudes DROP COLUMN settings_seen;

@@ -1697,7 +1697,7 @@ button:disabled {
   text-align: left;
 }
 
-.reach-all .same[data-shown="false"] {
+.reach-all [data-shown="false"] {
   visibility: hidden;
 }
 
@@ -2901,6 +2901,14 @@ a.ticket-name:hover .title {
   margin-top: 6px;
 }
 
+.route-details > * + .pull-range {
+  margin-top: 10px;
+}
+
+.route .reach-all {
+  margin-block: 8px;
+}
+
 .route > details {
   margin-top: 8px;
 }
@@ -3061,6 +3069,16 @@ a.ticket-name:hover .title {
 .time-key {
   width: 22px;
   height: 18px;
+}
+
+.range-end[data-own="true"] {
+  stroke: var(--link);
+  stroke-width: 4;
+}
+
+.own-range {
+  color: var(--link);
+  font-weight: 700;
 }
 
 .range-end {

@@ -40,6 +40,7 @@ use crate::pictures::MAX_COUNT;
 use crate::projects::WorkKind;
 use crate::questions::{Answer, Question, QuestionKind, QuestionState, Refused};
 use crate::quotes::Quote;
+use crate::reach::{ReachBy, ReachChange};
 use crate::replies::{Conversation, QuietReplies, Reply, Unseen, Window};
 use crate::resume::Stage;
 use crate::search::{Found, FoundKind, Search};
@@ -806,13 +807,20 @@ struct ReachRequest {
     pulls: Vec<PullReach>,
     #[serde(default)]
     build: Option<BuildReach>,
+    #[serde(default)]
+    task: Option<TaskReach>,
 }
 
 #[derive(Deserialize)]
 struct PullReach {
     #[serde(flatten)]
     pull: PullKey,
-    reach: Step,
+    /// Null for the reach of the work.
+    reach: Option<Step>,
+    by: ReachBy,
+    /// Leaves it alone if its reach is its own.
+    #[serde(default)]
+    is_shared: bool,
 }
 
 /// How far the later pull requests of a build go.
@@ -820,6 +828,13 @@ struct PullReach {
 struct BuildReach {
     id: i64,
     reach: Step,
+}
+
+/// How far the pull request of a task goes. Null for the reach of the work.
+#[derive(Deserialize)]
+struct TaskReach {
+    id: i64,
+    reach: Option<Step>,
 }
 
 /// Lets pull requests go further without the user, or less far.
@@ -830,10 +845,17 @@ async fn change_reach(
 ) -> Result<StatusCode, ApiError> {
     require_key(&state, &headers)?;
     let mut ledger = state.ledger.lock().expect("no panics while locked");
-    let reaches: Vec<_> = request.pulls.into_iter().map(|one| (one.pull, one.reach)).collect();
-    ledger.set_reaches(&reaches, now_ms())??;
+    let changes: Vec<_> = request
+        .pulls
+        .into_iter()
+        .map(|PullReach { pull, reach, by, is_shared }| ReachChange { pull, reach, by, is_shared })
+        .collect();
+    ledger.set_reaches(&changes, now_ms())??;
     if let Some(build) = request.build {
         ledger.set_build_reach(build.id, build.reach)?;
+    }
+    if let Some(task) = request.task {
+        ledger.set_task_reach(task.id, task.reach)??;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1993,7 +2015,7 @@ mod tests {
     }
 
     fn reach(step: &str) -> Value {
-        let pull = |number: u32| json!({"repo": "acme/app", "number": number, "reach": step});
+        let pull = |number: u32| json!({"repo": "acme/app", "number": number, "reach": step, "by": "user"});
         json!({"pulls": [pull(1), pull(2)]})
     }
 
@@ -2002,7 +2024,7 @@ mod tests {
         let fixture = Fixture::new().await;
         add_pulls(&fixture);
         std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
-        let pull = |number: u32, step: &str| json!({"repo": "acme/app", "number": number, "reach": step});
+        let pull = |number: u32, step: &str| json!({"repo": "acme/app", "number": number, "reach": step, "by": "user"});
         let body = json!({"pulls": [pull(1, "qa"), pull(2, "merge")]});
         assert_eq!(status(send(&fixture, "/api/reach", &body).header(app_key::HEADER, KEY)).await, 204);
         assert_eq!(reaches(&fixture.list("/api/board").await), ["qa", "merge"]);
@@ -2028,6 +2050,27 @@ mod tests {
         assert_eq!(reaches(&fixture.list("/api/board").await), ["pull", "pull"]);
         assert_eq!(status(post("merge")).await, 204);
         assert_eq!(reaches(&fixture.list("/api/board").await), ["merge", "merge"]);
+    }
+
+    #[tokio::test]
+    async fn end_of_a_task_needs_the_key() {
+        let fixture = Fixture::new().await;
+        std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
+        {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let build = ledger.add_build("Filter", "Everyone", &[], Step::Qa, Author::User, 1).unwrap();
+            let new = crate::projects::NewTask { title: "Compare".into(), paths: Some(vec![]), ..Default::default() };
+            ledger.add_task(build, &new, 1).unwrap();
+        }
+        let send_task =
+            |reach: Value| send(&fixture, "/api/reach", &json!({"pulls": [], "task": {"id": 1, "reach": reach}}));
+        let shown = async || fixture.list("/api/board").await["works"][0]["about"]["tasks"][0]["reach"].clone();
+        assert_eq!(status(send_task(json!("merge"))).await, 403);
+        assert_eq!(shown().await, Value::Null);
+        assert_eq!(status(send_task(json!("merge")).header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(shown().await, "merge");
+        assert_eq!(status(send_task(Value::Null).header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(shown().await, Value::Null);
     }
 
     /// Notices that go to an app at `now`.

@@ -4,14 +4,17 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 
 use crate::build;
-use crate::closing;
+use crate::history;
 use crate::ledger::{
     CheckState, DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus, insert_pull, save_status,
 };
 use crate::pause;
-use crate::questions::{
-    self, Choice, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, Prompt, QuestionKind, Refused, from_word, word,
-};
+#[cfg(test)]
+use crate::questions::Refused;
+use crate::questions::{self, Choice, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, Prompt, QuestionKind, from_word, word};
+#[cfg(test)]
+use crate::reach::ReachChange;
+use crate::reach::{self, ReachBy};
 use crate::routing;
 use crate::without_ci::Permission;
 
@@ -100,13 +103,14 @@ pub struct NewPull {
     pub pull: PullKey,
     pub ticket: Option<String>,
     pub reach: Step,
+    pub by: ReachBy,
     pub last: Step,
 }
 
 impl NewPull {
     /// Goes no further than its creation until somebody says so.
     pub fn new(pull: PullKey, ticket: Option<String>) -> NewPull {
-        NewPull { pull, ticket, reach: Step::Pull, last: Step::Qa }
+        NewPull { pull, ticket, reach: Step::Pull, by: ReachBy::Work, last: Step::Qa }
     }
 }
 
@@ -447,15 +451,15 @@ pub(crate) const UNDO: &str =
 /// What allows the ready commit to merge without checks.
 pub(crate) const WITHOUT_CI_CHANGES: &str = "ALTER TABLE pulls ADD COLUMN without_ci TEXT;";
 
-struct Progress {
-    reach: Step,
-    last: Step,
-    done: Step,
+pub(crate) struct Progress {
+    pub(crate) reach: Step,
+    pub(crate) last: Step,
+    pub(crate) done: Step,
     /// The user does not want to go further.
     is_ended: bool,
 }
 
-fn progress(connection: &Connection, pull: &PullKey) -> Result<Option<Progress>> {
+pub(crate) fn progress(connection: &Connection, pull: &PullKey) -> Result<Option<Progress>> {
     let row = connection
         .query_row(
             "SELECT reach, last, done, is_ended FROM pulls WHERE repo = ?1 AND number = ?2",
@@ -896,46 +900,13 @@ impl Ledger {
 
     #[cfg(test)]
     pub(crate) fn set_reach(&mut self, pulls: &[PullKey], reach: Step, now: i64) -> Result<Result<(), Refused>> {
-        let reaches: Vec<_> = pulls.iter().map(|pull| (pull.clone(), reach)).collect();
-        self.set_reaches(&reaches, now)
-    }
-
-    /// Changes all of them, or nothing.
-    pub fn set_reaches(&mut self, reaches: &[(PullKey, Step)], now: i64) -> Result<Result<(), Refused>> {
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for (pull, reach) in reaches {
-            let reach = *reach;
-            let Some(progress) = progress(&transaction, pull)? else {
-                return Ok(Err(Refused::Invalid("登録されていない PR です")));
-            };
-            if reach > progress.last {
-                return Ok(Err(Refused::Invalid("この PR は、そこまで進められません")));
-            }
-            let work = transaction.query_row(
-                "SELECT work FROM pulls WHERE repo = ?1 AND number = ?2",
-                params![pull.repo, pull.number],
-                |row| row.get(0),
-            )?;
-            if closing::is_closed(&transaction, work)? {
-                return Ok(Err(Refused::Invalid("終えた案件の PR の範囲は変えられません")));
-            }
-            let was_open = open_steps(&transaction, work, false)?.contains(pull);
-            transaction.execute(
-                "UPDATE pulls SET reach = ?3, is_ended = 0 WHERE repo = ?1 AND number = ?2",
-                params![pull.repo, pull.number, word(&reach)?],
-            )?;
-            if progress.done >= Step::Merge && reach <= progress.done {
-                transaction.execute(
-                    "UPDATE pulls SET wake_at = NULL WHERE repo = ?1 AND number = ?2",
-                    params![pull.repo, pull.number],
-                )?;
-            }
-            if !was_open && open_steps(&transaction, work, false)?.contains(pull) {
-                resume(&transaction, pull, now)?;
-            }
-        }
-        transaction.commit()?;
-        Ok(Ok(()))
+        let change = |pull: &PullKey| ReachChange {
+            pull: pull.clone(),
+            reach: Some(reach),
+            by: ReachBy::User,
+            is_shared: false,
+        };
+        self.set_reaches(&pulls.iter().map(change).collect::<Vec<_>>(), now)
     }
 
     pub fn set_last(&mut self, pull: &PullKey, last: Step) -> Result<()> {
@@ -954,7 +925,8 @@ impl Ledger {
         Ok(())
     }
 
-    /// Adds a pull request of the agent. It goes as far as `like`, which belongs to the same work and repository.
+    /// Adds a pull request of the agent. It goes as far as `like`, which belongs to the same work and repository, unless
+    /// one of its tasks ends earlier.
     pub fn add_pull_like(
         &mut self,
         session: i64,
@@ -962,6 +934,7 @@ impl Ledger {
         last: Step,
         created_at: &str,
         like: &PullKey,
+        tasks: &[i64],
     ) -> Result<()> {
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_owner(&transaction, session, like)?;
@@ -974,9 +947,16 @@ impl Ledger {
         let work: i64 =
             transaction.query_row("SELECT work FROM sessions WHERE id = ?1", [session], |row| row.get(0))?;
         require_newer(&transaction, work, pull, created_at)?;
-        // A build has its own limit, and the user may have let only this one pull request go further.
-        let reach = chosen_reach(&transaction, work)?.map_or(reach, |limit| reach.min(limit));
-        insert_pull(&transaction, work, &NewPull { reach, last, ..NewPull::new(pull.clone(), None) })?;
+        let is_own = reach::chosen_by(&transaction, like)? != ReachBy::Work;
+        // What the user chose for the rest since then counts, but not against what they chose for that one.
+        let limit = chosen_reach(&transaction, work)?.filter(|_| !is_own);
+        let reach = limit.map_or(reach, |limit| reach.min(limit));
+        let (end, by) = reach::reach_of_new(&transaction, work, pull, tasks, reach)?;
+        // Nobody has chosen for this one itself, so a task that joins later can still make it shorter.
+        let by = if is_own { ReachBy::Task } else { by };
+        let new = NewPull { reach: end.min(reach), by, last, ..NewPull::new(pull.clone(), None) };
+        insert_pull(&transaction, work, &new)?;
+        history::set_tasks(&transaction, work, pull, tasks)?;
         transaction.commit()?;
         Ok(())
     }

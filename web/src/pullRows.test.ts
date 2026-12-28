@@ -1,14 +1,14 @@
 import { expect, test } from "vitest";
 import type { PullCard } from "./generated/PullCard";
 import type { StepResult } from "./generated/StepResult";
-import { canReturn, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, marksOf, nearest, notesOf, troublesOf } from "./pullRows";
+import { canReturn, chosenRangeOf, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, marksOf, nearest, notesOf, ownRangeOf, troublesOf } from "./pullRows";
 
 const NOW = new Date(2026, 11, 26, 12, 0).getTime();
 const HOUR = 3_600_000;
 
 const pull = (number: number, changes: Partial<PullCard> = {}): PullCard => ({
   repo: "acme/app", number, ticket: null, title: `feat: list ${number}`, state: "open", checks: [], is_conflicting: false, review: null,
-  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null,
+  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work",
   after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: number, head: null, ...changes,
 });
 const result = (changes: Partial<StepResult> = {}): StepResult => ({ step: "dev", is_ok: true, is_checked: true, text: "", unchecked: null, at: NOW, ...changes });
@@ -69,4 +69,19 @@ test("the second line keeps what is known", () => {
   const waiting = pull(1, { doing: "Waiting", review: "CHANGES_REQUESTED", merge_block: "stacked", after: ["acme/app#9"], wake_at: 1, checks: [{ name: "a", state: "failed", url: "" }, { name: "b", state: "running", url: "" }] });
   expect(notesOf(waiting, clock)).toEqual(["レビューで修正の依頼", "Waiting", "stack の PR なので、自動ではマージしない", "先に acme/app#9 をマージする", "エージェントが 12:30 にもう一度見る"]);
   expect(troublesOf({ ...waiting, is_conflicting: true, results: [result({ is_ok: false })] })).toEqual(["CI 失敗 1・残り 1 は実行中", "main と衝突", "dev で不具合"]);
+});
+
+test("only a range of its own is worth a word", () => {
+  expect(ownRangeOf(pull(1, { reach: "merge" }))).toBe(null);
+  expect((["task", "user"] as const).map((reach_by) => ownRangeOf(pull(1, { reach: "merge", reach_by })))).toEqual(["この PR だけ マージまで", "この PR だけ マージまで"]);
+});
+
+test("a pull request that did not follow the rest is not shown as the same", () => {
+  expect(chosenRangeOf(pull(1, { reach: "pull" }), "qa")).toBe(null);
+  expect(chosenRangeOf(pull(1, { reach: "qa" }), "pull")).toBe(null);
+  expect(chosenRangeOf(pull(1, { reach: "dev" }), "dev")).toBe("same");
+  expect(chosenRangeOf(pull(1, { reach: "merge", last: "merge" }), "qa")).toBe("same");
+  expect(chosenRangeOf(pull(1, { state: "merged", done: "merge", reach: "merge" }), "pull")).toBe("same");
+  expect(chosenRangeOf(pull(1, { reach: "dev", reach_by: "user" }), "dev")).toBe("dev");
+  expect(chosenRangeOf(pull(1, { reach: "dev" }), null)).toBe("dev");
 });

@@ -1,9 +1,9 @@
 //! When the tasks and pull requests changed, and which of them belong together.
 use anyhow::{Result, bail};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 
 use crate::build;
-use crate::ledger::{Ledger, PullKey};
+use crate::ledger::PullKey;
 
 /// Triggers write the changes, because many places change a state. What happened before is unknown: `updated_at` moves
 /// with every note, so it does not tell when a state began. `is_start_known` marks what this version found.
@@ -63,9 +63,14 @@ pub(crate) fn set_tickets(connection: &Connection, task: i64, tickets: &[String]
     Ok(())
 }
 
-/// Says which tasks went into the pull request, in place of the earlier ones. A task can go into several.
-pub(crate) fn set_tasks(connection: &Connection, work: i64, pull: &PullKey, tasks: &[i64]) -> Result<()> {
+/// Says which tasks went into the pull request, in place of the earlier ones. A task can go into several. Returns those that
+/// were not in it.
+pub(crate) fn set_tasks(connection: &Connection, work: i64, pull: &PullKey, tasks: &[i64]) -> Result<Vec<i64>> {
     let pull = build::own_pull(connection, work, pull)?;
+    let earlier: Vec<i64> = connection
+        .prepare("SELECT task FROM task_pulls WHERE repo = ?1 AND number = ?2")?
+        .query_map(params![pull.repo, pull.number], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     connection.execute("DELETE FROM task_pulls WHERE repo = ?1 AND number = ?2", params![pull.repo, pull.number])?;
     for task in tasks {
         let is_own: bool = connection.query_row(
@@ -81,18 +86,7 @@ pub(crate) fn set_tasks(connection: &Connection, work: i64, pull: &PullKey, task
             params![task, pull.repo, pull.number],
         )?;
     }
-    Ok(())
-}
-
-impl Ledger {
-    /// Works for tasks that are done as well, because the pull request often comes after them.
-    pub fn set_pull_tasks(&mut self, session: i64, pull: &PullKey, tasks: &[i64]) -> Result<()> {
-        let work = self.work_of(session)?;
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        set_tasks(&transaction, work, pull, tasks)?;
-        transaction.commit()?;
-        Ok(())
-    }
+    Ok(tasks.iter().copied().filter(|task| !earlier.contains(task)).collect())
 }
 
 /// Brings a new database back to the version before this one, except for its number.
@@ -115,7 +109,7 @@ mod tests {
     use crate::build::tests::building;
     use crate::delivery::{NewPull, Step};
     use crate::ledger::tests::{pull, status};
-    use crate::ledger::{PullState, PullStatus};
+    use crate::ledger::{Ledger, PullState, PullStatus};
     use crate::projects::{NewTask, TaskState};
     use crate::purge::LIFETIME_MS;
     use crate::questions;
@@ -200,10 +194,10 @@ mod tests {
         let tickets = vec!["DEMO-2".to_string(), "DEMO-1".into()];
         assert_eq!(links(&ledger), [(tickets.clone(), vec![first.clone(), second.clone()]), (vec![], vec![first])]);
 
-        ledger.set_pull_tasks(session, &pull(1), &[other]).unwrap();
+        ledger.set_pull_tasks(session, &pull(1), &[other], 9).unwrap();
         assert_eq!(links(&ledger)[0], (tickets, vec![second]));
         assert_eq!(task_changes(&ledger), before, "a link changes no state");
-        assert!(ledger.set_pull_tasks(session, &pull(9), &[other]).is_err());
+        assert!(ledger.set_pull_tasks(session, &pull(9), &[other], 9).is_err());
     }
 
     #[test]

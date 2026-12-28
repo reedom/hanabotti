@@ -25,6 +25,7 @@ use crate::projects::{self, About};
 use crate::purge;
 use crate::questions::{self, from_word, word};
 use crate::quotes;
+use crate::reach::{self, ReachBy};
 use crate::replies;
 use crate::resume;
 use crate::routing;
@@ -271,6 +272,7 @@ pub struct PullCard {
     pub needs_user: bool,
     /// How far it goes without the user.
     pub reach: Step,
+    pub reach_by: ReachBy,
     /// The last step that exists for it.
     pub last: Step,
     pub done: Step,
@@ -413,7 +415,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 51;
+const SCHEMA_VERSION: i64 = 52;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -583,6 +585,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     if found < 51 {
         transaction.execute_batch(away::NEWS_CHANGES)?;
     }
+    if found < 52 {
+        reach::migrate(&transaction)?;
+    }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())
@@ -709,14 +714,14 @@ pub(crate) fn save_status(
 }
 
 pub(crate) fn insert_pull(connection: &Connection, work: i64, new: &NewPull) -> Result<()> {
-    let NewPull { pull, ticket, reach, last } = new;
+    let NewPull { pull, ticket, reach, by, last } = new;
     if closing::is_closed(connection, work)? {
         bail!("the user has ended work {work}, so it gets no pull request");
     }
     connection
         .execute(
-            "INSERT INTO pulls (repo, number, work, ticket, reach, last) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![pull.repo, pull.number, work, ticket, word(reach)?, word(last)?],
+            "INSERT INTO pulls (repo, number, work, ticket, reach, last, reach_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![pull.repo, pull.number, work, ticket, word(reach)?, word(last)?, by],
         )
         .with_context(|| {
             format!(
@@ -1215,7 +1220,8 @@ impl Ledger {
                     (SELECT max(at) FROM pull_changes AS change WHERE change.repo = pulls.repo
                          AND change.number = pulls.number AND change.state IN ('merged', 'closed')),
                     rowid,
-                    (SELECT at FROM explanations AS told WHERE told.repo = pulls.repo AND told.number = pulls.number)
+                    (SELECT at FROM explanations AS told WHERE told.repo = pulls.repo AND told.number = pulls.number),
+                    reach_by
              FROM pulls WHERE work = ?1 ORDER BY rowid",
         )?;
         let mut rows = statement.query([work])?;
@@ -1252,6 +1258,7 @@ impl Ledger {
                 ended_at: row.get(14)?,
                 added: row.get(15)?,
                 explained_at: row.get(16)?,
+                reach_by: row.get(17)?,
             });
         }
         Ok(cards)

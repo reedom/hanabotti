@@ -9,11 +9,11 @@ import { heightsOf, rangeText, routeOf, stopOf, ticketsWithoutTask } from "./rou
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60_000;
 
-const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `作業${id}`, note: "", state: "stopped", after: [], tickets: [], pulls: [], question: null, paths: [], ahead: null, is_called: false, updated_at: NOW, ...more });
+const task = (id: number, more: Partial<Task> = {}): Task => ({ id, title: `作業${id}`, note: "", state: "stopped", after: [], tickets: [], pulls: [], question: null, reach: null, paths: [], ahead: null, is_called: false, updated_at: NOW, ...more });
 
 const pull = (number: number, more: Partial<PullCard> = {}): PullCard => ({
   repo: "a/b", number, ticket: null, title: `PR ${number}`, state: "open", checks: [{ name: "test", state: "running", url: "" }], is_conflicting: false, review: null, doing: "", doing_at: null,
-  needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: 0, head: null, ...more,
+  needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: 0, head: null, ...more,
 });
 const passed = [{ name: "test", state: "passed" as const, url: "" }];
 const over: Partial<PullCard> = { state: "merged", checks: passed, done: "qa", left: [] };
@@ -179,5 +179,22 @@ describe("the heights of the rows", () => {
 
   it("has one row for a pull request without a task", () => {
     expect(heightsOf(groupOf([], 1), [18])).toEqual({ height: 42, rows: [{ height: 42, middle: 21 }], stops: [21] });
+  });
+});
+
+describe("the end of a task", () => {
+  const own = (tasks: Task[], pulls: PullCard[] = []) => route(build(tasks, pulls)).groups.flatMap(({ rows }) => rows.map((row) => row.own));
+
+  it("shows until the task is done or has a pull request", () => {
+    expect(own([task(1), task(2, { reach: "pull" }), task(3, { reach: "pull", state: "done" })])).toEqual([null, "この作業だけ PR 作成まで", null]);
+    expect(own([task(1, { reach: "pull", pulls: ["a/b#1"] })], [pull(1)])).toEqual([null]);
+    expect(own([task(1, { reach: "pull", pulls: ["a/b#1"] })], [pull(1, { state: "closed" })])).toEqual(["この作業だけ PR 作成まで"]);
+  });
+
+  it("is that of its pull requests from then on", () => {
+    const mine = { reach: "merge", reach_by: "user" } as const;
+    expect(own([task(1, { pulls: ["a/b#1"] })], [pull(1, mine)])).toEqual(["この PR だけ マージまで"]);
+    expect(own([task(1, { pulls: ["a/b#1", "a/b#2"] })], [pull(1, mine), pull(2)])).toEqual(["#1 だけ マージまで"]);
+    expect(own([task(1, { pulls: ["a/b#1"] })], [pull(1, { ...over, reach_by: "user" })])).toEqual([null]);
   });
 });

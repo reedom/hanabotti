@@ -1,7 +1,9 @@
-import { type CSSProperties, type FocusEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
-import { useTimes } from "./api";
+import { type CSSProperties, type FocusEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type OnReport, useTimes } from "./api";
+import { isInApp } from "./bridge";
 import { Face, type Look, Node, SmallFace } from "./Face";
 import type { BoardBody } from "./generated/BoardBody";
+import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { Step } from "./generated/Step";
 import type { WorkCard } from "./generated/WorkCard";
@@ -10,9 +12,13 @@ import { isWithin, STEPS } from "./labels";
 import type { MapPlace } from "./Columns";
 import { Details, OneTask } from "./OneTask";
 import { isSame, type Pick, type Picked, textOf } from "./pick";
+import { choicesOf } from "./pullRows";
+import { PullRange, ReachOfBuild } from "./Pulls";
+import { ReachOfTask } from "./ReachPicker";
 import { type Bay, endOfRange, type Group, type Heights, heightsOf, keyOf, placesIn, rangeText, type Route, routeOf, type Row, type Stop, stopOf, type TaskMark } from "./route";
 import { TIME_ROW_HEIGHT, TimeAxis, TimeKey, TimeLines } from "./TimeMap";
 import { breakdownOf, type Scale, scaleOf, type TimeRow, timesOf } from "./timeline";
+import { useRanges } from "./useRanges";
 
 const STEP_HEADS: [keyof ReturnType<typeof placesIn>, string][] = [["task", "実装"], ["pull", "PR"], ["merge", "マージ"], ["dev", "dev"], ["qa", "QA"]];
 const BOSS_LOOKS = { busy: "busy", idle: "idle", silent: "silent", asking: "asking" } as const;
@@ -46,7 +52,7 @@ function PullLine({ stop, y, width, boss }: { stop: Stop; y: number; width: numb
       {end !== pull.last && <path className="track" data-kind="beyond" d={`M${places[end]} ${y}H${places[pull.last]}`} />}
       <path className="track" d={`M${places.pull} ${y}H${places[end]}`} />
       <path className="track" data-kind="done" d={`M${places.pull} ${y}H${places[stop.at]}`} />
-      {end !== pull.last && <path className="range-end" d={`M${places[end] + 13} ${y - 8}v16`} />}
+      {end !== pull.last && <path className="range-end" data-own={pull.reach_by !== "work"} d={`M${places[end] + 13} ${y - 8}v16`} />}
       {steps.map((step) => (
         <g key={step} transform={at(places[step], y)}>
           {step === stop.at && boss ? <Face look={boss} /> : <Node kind={isDone(step) ? "done" : step === stop.at && state !== "ended" ? state : "open"} />}
@@ -77,7 +83,12 @@ function Lines({ group, heights, chosen, reach, width, boss }: { group: Group; h
         return (
           <g key={task.id}>
             {/* Nobody knows where a finished task without a pull request went. */}
-            {joins.length === 0 && mark !== "done" && <path className="track" d={`M${places.task} ${y}H${places[reach]}`} />}
+            {joins.length === 0 && mark !== "done" && (
+              <>
+                <path className="track" d={`M${places.task} ${y}H${places[task.reach ?? reach]}`} />
+                <path className="range-end" data-own={task.reach !== null} d={`M${places[task.reach ?? reach]} ${y - 8}v16`} />
+              </>
+            )}
             {joins.map((to) => (
               <path key={to} className="track" data-kind={mark === "done" ? "done" : undefined} d={`M${places.task} ${y}C${places.task + bend} ${y} ${places.pull - bend} ${to} ${places.pull} ${to}`} />
             ))}
@@ -109,12 +120,12 @@ function Lines({ group, heights, chosen, reach, width, boss }: { group: Group; h
   );
 }
 
-function RowName({ name, title, text, spoken, isPicked, height, onPress }: { /** Of its choice. */ name: string; title: string; text: string; spoken: string; isPicked: boolean; height: number; onPress: () => void }) {
+function RowName({ name, title, own = null, text, isRoomKept = false, spoken, isPicked, height, onPress }: { /** Of its choice. */ name: string; title: string; /** Where it stops, unlike the rest. */ own?: string | null; text: string; /** Keeps the line for `own`, so that no row moves when that shows. */ isRoomKept?: boolean; spoken: string; isPicked: boolean; height: number; onPress: () => void }) {
   return (
     <button type="button" className="route-name" aria-pressed={isPicked} data-picked={isPicked} data-name={name} data-part={name.replace(/^task:/, "作業 ").replace(/^pull:/, "PR ")} style={{ height }} onClick={onPress}>
       <b title={title}>{title}</b>
       <span className="hidden">。{spoken}。</span>
-      {text && <span title={text}>{text}</span>}
+      {(own || text || isRoomKept) && <span title={[own, text].filter(Boolean).join("。")}>{own && <b className="own-range">{own}</b>} {text || "\u00a0"}</span>}
     </button>
   );
 }
@@ -132,6 +143,9 @@ function useTextHeights() {
   return { names, heights };
 }
 
+/** What makes a task or its pull requests stop elsewhere. */
+type RangeOf = (row: Row | undefined, stops: Stop[]) => ReactNode;
+
 type Chart = { scale: Scale; rows: Map<string, TimeRow[]> };
 
 /** The choice that a row of the map stands for. */
@@ -146,7 +160,10 @@ const isPickedRow = (picked: Picked | null, pick: Pick) =>
 const isPickedGroup = (picked: Picked | null, group: Group) =>
   (group.rows.length > 0 ? group.rows : [null]).some((_, index) => isPickedRow(picked, pickOf(group, index)));
 
-function GroupOfLines({ group, reach, width, boss, chart, workspace, picked, onPick }: { group: Group; reach: Step; width: number; boss: { at: string; look: Look } | null; chart: Chart | null; workspace: string | null; picked: Picked | null; onPick: (pick: Pick) => void }) {
+/** Whether the user can still make one of these pull requests stop elsewhere. */
+const hasChoice = (group: Group, keys: string[]) => group.stops.some(({ pull }) => keys.includes(keyOf(pull)) && choicesOf(pull).length > 0);
+
+function GroupOfLines({ group, reach, width, boss, chart, workspace, picked, rangeOf, onPick }: { group: Group; reach: Step; width: number; boss: { at: string; look: Look } | null; chart: Chart | null; workspace: string | null; picked: Picked | null; rangeOf: RangeOf; onPick: (pick: Pick) => void }) {
   const spokenStops = (stops: Stop[]) => stops.map(({ pull, text }) => `PR ${pull.number} は${text}、${rangeText(pull)}`);
   const times = chart?.rows.get(group.key);
   const { names, heights: texts } = useTextHeights();
@@ -165,10 +182,10 @@ function GroupOfLines({ group, reach, width, boss, chart, workspace, picked, onP
     <li data-part={`エージェントの動きの図の ${part}`}>
       <div className="route-group" data-view={times ? "time" : "route"}>
         <div ref={names}>
-          {group.rows.map(({ task, mark, subagents, text }, index) => {
-            const own = group.stops.filter(({ pull }) => task.pulls.includes(keyOf(pull)));
-            const spoken = [`${MARK_TEXTS[mark]}${subagents.length > 0 ? `、サブエージェント ${subagents.length} 体` : ""}`, ...spokenStops(own), ...spokenTime(String(task.id))].join("、");
-            return <RowName key={task.id} title={task.title} text={timeOf(String(task.id))?.text ?? text} spoken={spoken} {...nameOf(index)} />;
+          {group.rows.map(({ task, mark, subagents, own, text }, index) => {
+            const joined = group.stops.filter(({ pull }) => task.pulls.includes(keyOf(pull)));
+            const spoken = [`${MARK_TEXTS[mark]}${subagents.length > 0 ? `、サブエージェント ${subagents.length} 体` : ""}`, ...spokenStops(joined), ...spokenTime(String(task.id))].join("、");
+            return <RowName key={task.id} title={task.title} own={own} text={timeOf(String(task.id))?.text ?? text} isRoomKept={task.state !== "done" || own !== null || hasChoice(group, task.pulls)} spoken={spoken} {...nameOf(index)} />;
           })}
           {group.rows.length === 0 && group.stops.map((stop) => (
             <RowName key={group.key} title={stop.pull.title || group.key} text={timeOf(group.key)?.text ?? stop.pull.doing} spoken={[...spokenStops([stop]), ...spokenTime(group.key)].join("、")} {...nameOf(0)} />
@@ -176,8 +193,8 @@ function GroupOfLines({ group, reach, width, boss, chart, workspace, picked, onP
         </div>
         {chart && times ? <TimeLines group={group} times={times} scale={chart.scale} boss={boss} /> : <Lines group={group} heights={heights} chosen={chosen} reach={reach} width={width} boss={boss} />}
       </div>
-      {group.rows.filter((_, index) => isPicked(index)).map((row) => <Details key={row.task.id} row={row} stops={group.stops} workspace={workspace} />)}
-      {group.rows.length === 0 && isPicked(0) && <Details row={undefined} stops={group.stops} workspace={workspace} />}
+      {group.rows.filter((_, index) => isPicked(index)).map((row) => <Details key={row.task.id} row={row} stops={group.stops} workspace={workspace}>{rangeOf(row, group.stops)}</Details>)}
+      {group.rows.length === 0 && isPicked(0) && <Details row={undefined} stops={group.stops} workspace={workspace}>{rangeOf(undefined, group.stops)}</Details>}
     </li>
   );
 }
@@ -252,8 +269,9 @@ const MISSING_TEXTS: Record<NonNullable<Picked["missing"]>, string> = {
   none: "まだ始まっていない。どの作業にも入っていない",
 };
 
-function RouteSection({ route, build, board, workspace, now, place, picked, onPick }: { route: Route; build: WorkCard; board: BoardBody; workspace: string | null; now: number; place: MapPlace; picked: Picked | null; onPick: (pick: Pick | null) => void }) {
+function RouteSection({ route, build, pulls, board, workspace, now, place, picked, onPick, onError }: { route: Route; build: WorkCard; pulls: PullCard[]; board: BoardBody; workspace: string | null; now: number; place: MapPlace; picked: Picked | null; onPick: (pick: Pick | null) => void; onError: OnReport }) {
   const { width, isWide } = place;
+  const ranges = useRanges(pulls, () => undefined, onError);
   const [isUnfolded, setIsUnfolded] = useState(false);
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW) === "time" ? "time" : "route"));
   const { times, reason } = useTimes(view === "time" ? build.id : null, board);
@@ -286,11 +304,18 @@ function RouteSection({ route, build, board, workspace, now, place, picked, onPi
     localStorage.setItem(VIEW, next);
     setView(next);
   };
+  const rangeOf: RangeOf = (row, stops) => {
+    const own = stops.filter(({ pull }) => pull.state !== "closed" && (!row || row.task.pulls.includes(keyOf(pull))));
+    if (row && own.length === 0) return row.task.state === "done" ? null : <ReachOfTask task={row.task} all={reach} onError={onError} />;
+    // In the browser, the line about the pull request says how far it goes.
+    const open = isInApp() ? own.flatMap(({ pull }) => ranges.pulls.find((one) => keyOf(one) === keyOf(pull) && choicesOf(one).length > 0) ?? []) : [];
+    return open.length === 0 ? null : open.map((pull) => <PullRange key={keyOf(pull)} name={`#${pull.number} を自動で進める範囲`} pull={pull} all={build.about.reach} ranges={ranges} />);
+  };
   const toggle = (next: Pick) => onPick(picked && isSame(picked.pick, next) ? null : next);
   const list = (some: Group[]) => (
     <ul>
       {some.map((group) => (
-        <GroupOfLines key={group.key} group={group} reach={reach} width={lines} boss={bossAt} chart={chart} workspace={workspace} picked={picked} onPick={toggle} />
+        <GroupOfLines key={group.key} group={group} reach={reach} width={lines} boss={bossAt} chart={chart} workspace={workspace} picked={picked} rangeOf={rangeOf} onPick={toggle} />
       ))}
     </ul>
   );
@@ -305,6 +330,7 @@ function RouteSection({ route, build, board, workspace, now, place, picked, onPi
           <ViewPicker view={view} onPick={pick} />
         </div>
       </header>
+      <ReachOfBuild build={build} ranges={ranges} onError={onError} />
       {boss && (
         <p className="route-boss">
           {!boss.at && <SmallFace look={BOSS_LOOKS[boss.state]} />}
@@ -330,12 +356,12 @@ function RouteSection({ route, build, board, workspace, now, place, picked, onPi
           {isOne && items.map(({ key, group, row }) => {
             const time = timesOf(group, times, now).find((time) => time.key === key);
             const stops = row ? group.stops.filter(({ pull }) => row.task.pulls.includes(keyOf(pull))) : group.stops;
-            if (!time) return <article key={key} className="one-task"><p>時刻の記録が無い</p><Details row={row} stops={stops} workspace={workspace} /></article>;
-            return <OneTask key={key} row={row} stops={stops} time={time} times={times} width={width - PADDING} workspace={workspace} now={now} />;
+            if (!time) return <article key={key} className="one-task"><p>時刻の記録が無い</p><Details row={row} stops={stops} workspace={workspace}>{rangeOf(row, stops)}</Details></article>;
+            return <OneTask key={key} row={row} stops={stops} time={time} times={times} width={width - PADDING} workspace={workspace} now={now}>{rangeOf(row, stops)}</OneTask>;
           })}
           {!isOne && (
             <>
-              {items.filter(({ key, row }) => !row && !all.some((group) => group.key === key)).map(({ key, group }) => <Details key={key} row={undefined} stops={group.stops} workspace={workspace} />)}
+              {items.filter(({ key, row }) => !row && !all.some((group) => group.key === key)).map(({ key, group }) => <Details key={key} row={undefined} stops={group.stops} workspace={workspace}>{rangeOf(undefined, group.stops)}</Details>)}
               {chart ? (
                 <TimeAxis scale={chart.scale} isOver={false} />
               ) : (
@@ -460,7 +486,7 @@ function useKeptTop(scroller: RefObject<HTMLDivElement | null>, { isOne, isWide,
 }
 
 /** What the agents of a build do now, and what comes next. */
-export function RouteMap({ build, board, workspace, now, place, picked, onPick }: { build: WorkCard; board: BoardBody; workspace: string | null; now: number; place: MapPlace; picked: Picked | null; onPick: (pick: Pick | null) => void }) {
+export function RouteMap({ build, pulls, board, workspace, now, place, picked, onPick, onError }: { build: WorkCard; /** Of the project as well. */ pulls: PullCard[]; board: BoardBody; workspace: string | null; now: number; place: MapPlace; picked: Picked | null; onPick: (pick: Pick | null) => void; onError: OnReport }) {
   const route = routeOf({ build, works: board.works, questions: board.questions, limit: board.parallel_tasks, now });
-  return route && <RouteSection route={route} build={build} board={board} workspace={workspace} now={now} place={place} picked={picked} onPick={onPick} />;
+  return route && <RouteSection route={route} build={build} pulls={pulls} board={board} workspace={workspace} now={now} place={place} picked={picked} onPick={onPick} onError={onError} />;
 }

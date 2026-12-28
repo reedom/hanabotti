@@ -52,7 +52,7 @@ https://github.com/reedom/hanabotti を clone して、docs/guide/install.md を
 
 PR の作成、マージ、dev 確認、QA 確認のうち、選んだ所までは聞かずに進み、そこで止まります。**自分で登録した PR は、初めは QA 確認までなので、CI やレビューなどの[条件](docs/guide/manual.md#pr-を任せる)がそろうと自動でマージされます。**
 
-<img src="docs/images/reach.png" width="633" alt="PR の行。「自動で進む範囲」に PR 作成まで、マージまで、dev 確認まで、QA 確認までが並び、QA 確認までが選ばれている">
+<img src="docs/images/reach.png" width="633" alt="PR の行。「自動で進む範囲」に、全体と同じ、PR 作成まで、マージまで、dev 確認まで、QA 確認までが並び、QA 確認までが選ばれている">
 
 ## ほかにできること
 

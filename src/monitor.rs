@@ -189,6 +189,7 @@ pub async fn watch<S: PullSource + Merging + Comments>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::tests::alone;
     use crate::config::Config;
     use crate::delivery::{Left, NewPull, Step};
     use crate::feedback::events;
@@ -197,6 +198,7 @@ mod tests {
     use crate::ledger::Check;
     use crate::ledger::CheckState::{Failed, Passed, Running};
     use crate::ledger::tests::{ledger, pull, status};
+    use crate::projects::NewTask;
     use crate::questions::{
         Answer, Depth, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, PromptAnswer, QuestionKind, QuestionState, TRY_AGAIN,
         about_lesson,
@@ -730,6 +732,27 @@ mod tests {
         server.now.lock().unwrap().head = "b".into();
         look(&server, &ledger, 151).await;
         assert_eq!((merges(&server), open_questions(&ledger).len()), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn task_that_ends_with_its_pull_keeps_it_from_merging() {
+        for (reach, expected) in [(Some(Step::Pull), 0), (None, 1)] {
+            let server = server(true, true);
+            let (_directory, mut ledger, build, session) = alone(Step::Qa);
+            let new = NewTask { title: "Compare".into(), paths: Some(vec![]), ..NewTask::default() };
+            let task = ledger.add_task(build, &new, 1).unwrap();
+            ledger.set_task_reach(task, reach).unwrap().unwrap();
+            let new = NewPull { reach: Step::Qa, ..NewPull::new(pull(1), None) };
+            ledger.add_build_pull(session, &new, "2999-01-01T00:00:00Z", &[], &[task]).unwrap();
+            ledger.read_inbox(session, 1).unwrap();
+            ledger.finish_told(session, 1).unwrap();
+            let ledger = Mutex::new(ledger);
+            look(&server, &ledger, 1).await;
+            ledger.lock().unwrap().set_ready(session, &pull(1), "a").unwrap();
+            look(&server, &ledger, 2).await;
+            look(&server, &ledger, 3).await;
+            assert_eq!(merges(&server), expected, "{reach:?}");
+        }
     }
 
     #[tokio::test]

@@ -24,7 +24,7 @@ function pull(changes: Partial<PullCard>, ...states: CheckState[]): PullCard {
     done: "pull",
     results: [],
     merge_block: null,
-    is_without_ci: false, explained_at: null,
+    is_without_ci: false, explained_at: null, reach_by: "work",
     after: [],
     wake_at: null,
     left: null, ended_at: null, added: 0, head: null,
