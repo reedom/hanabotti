@@ -51,14 +51,16 @@ macOS 15 以降の Mac で動く。Apple シリコンの Mac で確かめてい�
 
 | 道具 | 使うところ | 調べる命令 | 出るはずの結果 | 無いとき |
 | --- | --- | --- | --- | --- |
-| Swift 6.0 以降 | アプリの組み立て | `swift --version` | `Apple Swift version 6` を含む行 | `xcode-select --install`。Xcode は無くてよい |
+| Swift 6.0 以降 | アプリの組み立て | `swift --version` | `Apple Swift version 6` を含む行 | `xcode-select --install`。Xcode は無くてよい。出た窓で「インストール」を押すのは**人がする**。終わってから、もう一度調べる |
 | Rust | サービスの組み立て | `cargo --version` | 版の番号 | `brew install rust` |
 | Node.js | 画面の組み立て | `node --version` | 版の番号 | `brew install node` |
 | pnpm | 画面の組み立て | `pnpm --version` | 版の番号 | `brew install pnpm` |
 | [GitHub CLI](https://cli.github.com/) | PR の確認とマージ | `command -v gh` | `/opt/homebrew/bin/gh` | `brew install gh` |
 | [Claude Code](https://code.claude.com/docs) | エージェント | `command -v claude` | `claude` の場所 | リンク先の手順で入れ、`claude` を一度開いてログインする（**人がする**） |
-| Rex、Orca、cmux、tmux のどれか 1 つ | エージェントのタブを開く | アプリがあるか。tmux は `tmux -V` | tmux は 3.2 以降 | どれも使っていなければ、`brew install tmux` で tmux を使う |
+| Rex、Orca、cmux、tmux のどれか 1 つ | エージェントのタブを開く | アプリがあるか。Orca は `command -v orca` も。tmux は `tmux -V` | Orca は `orca` の場所。tmux は 3.2 以降 | どれも使っていなければ、`brew install tmux` で tmux を使う |
 
+- `brew` が無ければ、[Homebrew](https://brew.sh/) を先に入れる（**人がする**）。
+- Orca のアプリはあるのに `orca` が見つからなければ、Orca の設定で命令を使えるようにしてもらう（**人がする**）。
 - Rust 1.92、Node.js 26、pnpm 10.14 と 12.10 で組み立てを確かめている。もっと古い版で動くかは確かめていない。
 - `gh` が別の場所にあるときは、手順 3 で設定ファイルに `gh_path = "<場所>"` を書く。
 
@@ -192,7 +194,7 @@ GitHub だけで使うなら、ここまでで終わり。連絡がどう届く�
 1. **人がする**: Slack アプリを作り、ワークスペースに入れる。
    1. <https://api.slack.com/apps> で「Create New App」を押し、manifest から作る方法を選んで、`packaging/slack-manifest.json` の中身を貼る。
    2. 「Basic Information」の「App-Level Tokens」で、権限に `connections:write` を選んでトークンを作る。`xapp-` で始まる。
-   3. アプリをワークスペースにインストールする。ユーザーのトークンが「OAuth & Permissions」に出る。`xoxp-` で始まる。ワークスペースによっては、管理者の承認が要る。
+   3. アプリをワークスペースにインストールする。ユーザーのトークンが「OAuth & Permissions」に出る。`xoxp-` で始まる。ワークスペースによっては、管理者の承認が要る。承認を待つ間は、Slack の設定を書かずに Linear などを先に進め、承認されてから続ける。
 2. **人がする**: トークンを、自分のターミナルで Keychain に登録する。値を AI との会話に貼らない。命令はクリップボードの中身を登録するので、**先に命令をターミナルに貼り、次にトークンをコピーしてから、Enter を押す。** 1 つずつ行う。
 
    `xapp-` のトークン:
@@ -214,8 +216,14 @@ GitHub だけで使うなら、ここまでで終わり。連絡がどう届く�
    security find-generic-password -s hanabotti-user-token -w | cut -c1-5
    ```
 
-3. [設定ファイル](#設定ファイル)に `self_user_id` と `workspace_url` を書く。自分の ID は `U` で始まるメンバー ID で、Slack の自分のプロフィールからコピーできる。
-4. サービスを[再起動](#停止と再起動)する。連絡の一覧（<http://127.0.0.1:47822/inbox>）の上に「Slack 接続中」と出る。「Slack に接続できていない（認可が失効）」と出たら、2 からやり直す。
+3. [設定ファイル](#設定ファイル)に `self_user_id` と `workspace_url` を書く。`github_dm` と `linear_dm` は省いてよい。自分の ID は `U` で始まるメンバー ID で、Slack の自分のプロフィールからコピーできる。
+4. サービスを[再起動](#停止と再起動)して、つながったかを確かめる。
+
+   ```sh
+   curl -s --retry 5 --retry-connrefused http://127.0.0.1:47822/api/state | grep -o '"slack":"[^"]*"'
+   ```
+
+   `"slack":"connected"` と出る。`connecting` なら、少し待ってもう一度調べる。`auth_failed` なら、2 からやり直す。`off` なら、設定ファイルを見直す。連絡の一覧（<http://127.0.0.1:47822/inbox>）の上にも「Slack 接続中」と出る。
 
 ## Linear を使う
 
@@ -233,11 +241,17 @@ GitHub だけで使うなら、ここまでで終わり。連絡がどう届く�
 
 2. [設定ファイル](#設定ファイル)に `linear_workspace` を書いて、サービスを[再起動](#停止と再起動)する。省くと、チケットがリンクにならない。
 
-API キーは、登録すると 1 分以内に使い始める。つながったかは、チケットを付けた仕事を始めると分かる。案件の画面のチケットに、題と状態が出る。エージェントがチケットにすることは [Linear のチケット](manual.md#linear-のチケット)にある。
+API キーは、登録すると 1 分以内に使い始める。次の命令で `"linear":"ok"` と出れば、キーが見つかっている。`no_key` なら、登録できていない。
+
+```sh
+curl -s http://127.0.0.1:47822/api/board | grep -o '"linear":"[^"]*"'
+```
+
+入れるときに確かめるのは、ここまででよい。キーで本当に読めるかは、最初にチケットを付けた仕事で分かる。案件の画面のチケットに、題と状態が出る。エージェントがチケットにすることは [Linear のチケット](manual.md#linear-のチケット)にある。
 
 ## 設定ファイル
 
-場所は `~/.config/hanabotti/config.toml`。フォルダが無ければ作る。どの項目も省ける。ファイルが無ければ、Slack を使わずに起動する。もうファイルがあるときは、要る行だけを足す。`[repositories.…]` より後に書いた行は、そのリポジトリの設定になるので、ほかの項目はその前に書く。
+場所は `~/.config/hanabotti/config.toml`。フォルダが無ければ作る。どの項目も省ける（`terminal` を `orca` にしたときの `orca_folder` だけは要る）。ファイルが無ければ、Slack を使わずに起動する。もうファイルがあるときは、要る行だけを足す。`[repositories.…]` より後に書いた行は、そのリポジトリの設定になるので、ほかの項目はその前に書く。
 
 ```toml
 # Slack を使うときの項目。self_user_id と workspace_url は、両方書くか、両方省く
@@ -274,7 +288,7 @@ safe_paths = ["services/*/dev"]       # 変更がすべてこの中にある PR 
 
 ### Rex の代わりに Orca を使う
 
-1. Orca は、登録したフォルダの中にしかタブを開けない。総合コンシェルジュのためのフォルダを 1 つ決めて、自分で登録する。空のフォルダでよい。
+1. Orca は、登録したフォルダの中にしかタブを開けない。総合コンシェルジュのためのフォルダを 1 つ決めて、登録する。空のフォルダでよい。
 
    ```sh
    mkdir -p /Users/you/agents
