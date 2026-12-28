@@ -1589,7 +1589,12 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             only_for_the_user()?;
             let cwd = cwd.canonicalize().with_context(|| format!("open {}", cwd.display()))?;
             let terminal = Config::load()?.terminal;
-            let (work, session) = agent::start_concierge(&terminal, &Mutex::new(ledger), &cwd).await?;
+            let ledger = Mutex::new(ledger);
+            let (work, session) = agent::start_concierge(&terminal, &ledger, &cwd).await?;
+            if terminal.is_out_of_sight() {
+                // Beside the answer, which programs may read.
+                eprintln!("{}", agent::concierge_place(&terminal, &ledger, true).await?);
+            }
             json!({ "work": work, "session": session })
         }
         Command::Pass { message, work } => {

@@ -13,6 +13,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
+use crate::chosen::Chosen;
 use crate::claude::{self, Installed, Surroundings, is_running};
 use crate::config;
 use crate::delivery::Step;
@@ -1122,6 +1123,38 @@ pub(crate) async fn concierge_presence<T: Terminal>(terminal: &T, ledger: &Mutex
     Ok(last_agent(terminal, ledger, work).await?.map_or(Presence::Gone, |(_, presence)| presence))
 }
 
+/// Tells the user where the concierge is, once it has a tab.
+pub(crate) async fn concierge_place(terminal: &Chosen, ledger: &Mutex<Ledger>, is_new: bool) -> Result<String> {
+    let name = terminal.name();
+    if !terminal.is_out_of_sight() {
+        return Ok(if is_new {
+            format!("総合コンシェルジュを、{name} の新しいタブで始めた。仕事は、そこで頼む")
+        } else {
+            format!("総合コンシェルジュは、{name} の前のタブで続いている。仕事は、そこで頼む")
+        });
+    }
+    let block = {
+        let mut ledger = ledger.lock().expect("no panics while locked");
+        let work = ledger.start_concierge(now_ms())?;
+        ledger.sessions()?.into_iter().find(|session| session.work == work).and_then(|session| session.block)
+    };
+    let command = match block {
+        // It runs already, so a failure here must not look like one of the start.
+        Some(block) => terminal.attach_command(&block).await.unwrap_or(None),
+        None => None,
+    };
+    let what = if is_new { "総合コンシェルジュを" } else { "総合コンシェルジュは" };
+    let does = if is_new { "の中で始めた" } else { "の中で続いている" };
+    Ok(match command {
+        Some(command) => format!(
+            "{what}、{name} {does}。つなぐまで見えないので、別のターミナルで次の命令を実行する。仕事は、そこで頼む:\n  {command}"
+        ),
+        None => format!(
+            "{what}、{name} {does}。つなぐまで見えないので、アプリの「{name} で開く」を押す。仕事は、そこで頼む"
+        ),
+    })
+}
+
 /// The Rex session for the next tab of the group. None when it needs a new one.
 /// A failure of Rex says nothing about the session, so it must not lead to a second one.
 async fn place_for<T: Terminal>(terminal: &T, group: &Group) -> Result<Option<String>> {
@@ -2067,7 +2100,6 @@ mod tests {
     }
 
     use super::*;
-    use crate::chosen::Chosen;
     use crate::delivery::{NewPull, Step, StepResult};
     use crate::ledger::tests::{failure, ledger, pull, status};
     use crate::ledger::{DeliveryKind, PullState, PullStatus};

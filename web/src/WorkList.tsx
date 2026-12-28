@@ -9,7 +9,7 @@ import type { Question } from "./generated/Question";
 import type { Unseen } from "./generated/Unseen";
 import type { WorkCard } from "./generated/WorkCard";
 import { isFinished, isSingle } from "./labels";
-import { LinksOf } from "./Linked";
+import { LinksOf, useTerminalName } from "./Linked";
 import { useIsAsking } from "./Markable";
 import type { TalkCount } from "./generated/TalkCount";
 import { hasPage } from "./projects";
@@ -178,8 +178,9 @@ export function WorkList({
   const isHeld = isPointed || hasFocus || isAsking;
   if (!isHeld && (room.above > 0 || room.below > 0)) setRoom({ above: 0, below: 0 });
 
+  const terminal = useTerminalName();
   const top = works.filter((work) => work.about.kind === "project" || isSingle(work));
-  const rows = new Map(top.map((work) => [work.id, rowOf(work, works, questions, unseen, isFinished(work, questions))]));
+  const rows = new Map(top.map((work) => [work.id, rowOf(work, works, questions, unseen, isFinished(work, questions), terminal)]));
   const idsOf = (some: WorkCard[]) => some.toSorted((left, right) => (rows.get(left.id)?.rank ?? 0) - (rows.get(right.id)?.rank ?? 0)).map(({ id }) => id);
   const going = top.filter((work) => !isFinished(work, questions));
   const places = usePlaces(

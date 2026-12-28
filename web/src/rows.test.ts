@@ -39,6 +39,7 @@ describe("いまの一言", () => {
     works[1].session = { ...works[1].session, trust_folder: "/w/app" } as WorkCard["session"];
     const { now, rank } = rowOf(works[0], works, [question(9, 2, false)], []);
     expect([now?.label, now?.text, now?.tone, rank]).toEqual(["フォルダの確認", "/w/app を信頼するかを、実装のエージェントのタブで選ぶ", "wait", 1]);
+    expect(rowOf(works[0], works, [], [], false, "tmux").now?.text).toBe("/w/app を信頼するかを、「tmux で開く」を押し、実装のエージェントのタブで選ぶ");
   });
   test("起動できないときは、理由を出す", () => {
     const works = [card(1, { kind: "project" }, {}), card(2, { kind: "build", project: 1 }, { ...all, isSilent: true })] as [WorkCard, WorkCard];

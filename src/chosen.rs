@@ -39,6 +39,20 @@ impl Chosen {
         }
     }
 
+    /// Whether nobody sees a new tab until they attach an app to it.
+    pub fn is_out_of_sight(&self) -> bool {
+        matches!(self, Chosen::Tmux(_))
+    }
+
+    /// None where the app shows its tabs by itself.
+    pub(crate) async fn attach_command(&self, block: &str) -> Result<Option<String>> {
+        self.check(block)?;
+        match self {
+            Chosen::Tmux(tmux) => tmux.attach_command(block).await.map(Some),
+            Chosen::Rex(_) | Chosen::Orca(_) | Chosen::Cmux(_) => Ok(None),
+        }
+    }
+
     fn check(&self, block: &str) -> Result<()> {
         if !self.owns(block) {
             bail!("the tab {block} is not in {}, which the settings name", self.name());

@@ -312,6 +312,11 @@ impl Tmux {
         }
     }
 
+    /// What makes the tab visible in an app for terminals.
+    pub(crate) async fn attach_command(&self, block: &str) -> Result<String> {
+        Ok(attach_to(&self.open_pane(block).await?.session))
+    }
+
     /// Without and with styles, both of the same moment.
     async fn read(&self, pane: &Pane) -> Result<(String, String)> {
         let plain = ["capture-pane", "-p", "-t", &pane.pane, ";", "display-message", "-p", DIVIDER, ";"];
@@ -418,6 +423,11 @@ fn place_of(pane: &Pane) -> String {
     format!("{PREFIX}{}:s{}", pane.server, &pane.session[1..])
 }
 
+/// In quotes, because a shell would read `$3` as a value of its own.
+fn attach_to(session: &str) -> String {
+    format!("tmux attach -t '{session}'")
+}
+
 impl Terminal for Tmux {
     async fn open(&self, tab: &Tab<'_>) -> Result<Opened> {
         let program = Program { cwd: tab.cwd, environment: tab.environment, command: tab.command };
@@ -513,7 +523,7 @@ impl Terminal for Tmux {
         self.run(&["select-window", "-t", &format!("{session}:{window}")]).await?;
         self.run(&["select-pane", "-t", &pane]).await?;
         let Some(client) = self.client().await? else {
-            return Ok(Shown::Attach { command: format!("tmux attach -t '{session}'") });
+            return Ok(Shown::Attach { command: attach_to(&session) });
         };
         self.run(&["switch-client", "-c", &client, "-t", &session]).await?;
         Ok(Shown::Behind)

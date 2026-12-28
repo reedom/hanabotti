@@ -2,7 +2,7 @@ import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { Unseen } from "./generated/Unseen";
 import type { WorkCard } from "./generated/WorkCard";
-import { endOfAll, isFailing, silenceOf } from "./labels";
+import { endOfAll, isFailing, reachTab, silenceOf } from "./labels";
 import { PHASE_NAMES } from "./projects";
 import { comesFirst } from "./questions";
 
@@ -51,9 +51,9 @@ function tasksOf(parts: WorkCard[]): RowTask[] {
 }
 
 /** The one thing that tells most about the work. */
-function nowOf(work: WorkCard, parts: WorkCard[], open: Question[]): Now | null {
+function nowOf(work: WorkCard, parts: WorkCard[], open: Question[], terminal: string): Now | null {
   const asking = parts.find(({ session }) => session?.trust_folder);
-  if (asking) return { label: "フォルダの確認", text: `${asking.session?.trust_folder} を信頼するかを、${asking === work ? "エージェント" : "実装のエージェント"}のタブで選ぶ`, tone: "wait" };
+  if (asking) return { label: "フォルダの確認", text: `${asking.session?.trust_folder} を信頼するかを、${reachTab(terminal)}${asking === work ? "エージェント" : "実装のエージェント"}のタブで選ぶ`, tone: "wait" };
   const silent = parts.find(({ session }) => session?.is_unresponsive);
   if (silent) return { label: "", text: silenceOf(silent, silent === work ? "エージェント" : "実装のエージェント"), tone: "wait" };
   const oldest = open.toSorted((left, right) => left.id - right.id);
@@ -77,7 +77,7 @@ function nowOf(work: WorkCard, parts: WorkCard[], open: Question[]): Now | null 
   return going.length > 0 ? { label: "", text: `PR ${going.length} 件のマージを待っている`, tone: null } : null;
 }
 
-export function rowOf(work: WorkCard, works: WorkCard[], questions: Question[], unseen: Unseen[], isFinished = false): Row {
+export function rowOf(work: WorkCard, works: WorkCard[], questions: Question[], unseen: Unseen[], isFinished = false, terminal = "Rex"): Row {
   const parts = [work, ...works.filter(({ about }) => about.project === work.id)];
   const own = questions.filter((question) => question.state === "open" && parts.some(({ id }) => id === question.work));
   // The project and its build may have asked for the same.
@@ -95,7 +95,7 @@ export function rowOf(work: WorkCard, works: WorkCard[], questions: Question[], 
     failing,
     running: count("running"),
     stopped: count("stopped"),
-    now: nowOf(work, parts, open),
+    now: nowOf(work, parts, open, terminal),
     tasks: tasksOf(parts),
     rank: open.some(comesFirst) ? 0 : open.length > 0 || replies > 0 || isKept ? 1 : failing > 0 ? 2 : 3,
   };
