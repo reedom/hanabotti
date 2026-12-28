@@ -292,7 +292,7 @@ async fn staff(trial: &Trial, terminal: &Chosen, settings: &str) -> Result<()> {
     let name = terminal.name();
     let started = match agent::concierge_presence(terminal, &ledger).await {
         Ok(Presence::Open) => {
-            println!("総合コンシェルジュは、{name} の前のタブで続いている。仕事は、そこで頼む");
+            println!("{}", agent::concierge_place(terminal, &ledger, false).await?);
             return Ok(());
         }
         Ok(Presence::Unknown) => {
@@ -305,7 +305,7 @@ async fn staff(trial: &Trial, terminal: &Chosen, settings: &str) -> Result<()> {
         Err(error) => Err(error),
     };
     match started {
-        Ok(_) => println!("総合コンシェルジュを、{name} の新しいタブで始めた。仕事は、そこで頼む"),
+        Ok(_) => println!("{}", agent::concierge_place(terminal, &ledger, true).await?),
         Err(error) => {
             // The usual command would reach the usual hanabotti, so the user gets the full path.
             println!("総合コンシェルジュを始められなかった: {error:#}\n別のターミナルで、もう一度始める:");

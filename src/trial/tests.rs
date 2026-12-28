@@ -42,3 +42,33 @@ fn settings_of_the_last_time_stay_until_others_are_named() {
     let unknown = settings(&named("xterm"), None).unwrap();
     assert!(Config::parse(&unknown).is_err());
 }
+
+#[tokio::test]
+async fn only_a_tab_out_of_sight_comes_with_a_command() {
+    let (_directory, tmux) = crate::tmux::tests::listing("12-34 %5 $3 @1 0 000 1");
+    let (_other, gone) = crate::tmux::tests::listing("12-34 %6 $3 @1 0 000 1");
+    let (_rex, rex) = crate::rex::tests::fake_rex("exit 1");
+    let place = async |terminal: Chosen, block: &str, is_new: bool| {
+        let (_directory, mut ledger) = crate::ledger::tests::ledger();
+        let work = ledger.start_concierge(1).unwrap();
+        let session = ledger.add_session(work, Path::new("/tmp"), 1).unwrap();
+        ledger.set_block(session, block, "place").unwrap();
+        agent::concierge_place(&terminal, &Mutex::new(ledger), is_new).await.unwrap()
+    };
+    let block = crate::tmux::tests::BLOCK;
+    for is_new in [true, false] {
+        let text = place(Chosen::Tmux(tmux.clone()), block, is_new).await;
+        // On a line of its own, to be copied.
+        assert!(text.contains("つなぐまで見えない") && text.ends_with("\n  tmux attach -t '$3'"), "{text}");
+        let text = place(Chosen::Tmux(gone.clone()), block, is_new).await;
+        assert!(text.contains("「tmux で開く」") && !text.contains("attach"), "{text}");
+    }
+    assert_eq!(
+        place(Chosen::Rex(rex.clone()), "block:1", true).await,
+        "総合コンシェルジュを、Rex の新しいタブで始めた。仕事は、そこで頼む"
+    );
+    assert_eq!(
+        place(Chosen::Rex(rex), "block:1", false).await,
+        "総合コンシェルジュは、Rex の前のタブで続いている。仕事は、そこで頼む"
+    );
+}

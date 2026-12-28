@@ -1008,6 +1008,19 @@ async fn events(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
+fn trust_body(terminal: Option<&Chosen>, work: i64, name: &str, folder: &str) -> NoticeBody {
+    let first = match terminal {
+        Some(terminal) if terminal.is_out_of_sight() => format!("画面の「{} で開く」を押し、", terminal.name()),
+        _ => String::new(),
+    };
+    NoticeBody {
+        title: format!("フォルダの確認待ち {name}"),
+        body: format!("{folder} を信頼するかを、{first}エージェントのタブで選んでください"),
+        item_key: Some(format!("work:{work}")),
+        ..NoticeBody::default()
+    }
+}
+
 /// Sends what is due to the Mac app. Without an app nothing is marked, so it is sent later.
 pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow::Result<()> {
     // Without an app they wait for a while.
@@ -1097,13 +1110,7 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
         ledger.mark_replies_notified(&ids, now)?;
     }
     for (work, name, folder) in ledger.works_to_trust()? {
-        let notice = NoticeBody {
-            title: format!("フォルダの確認待ち {name}"),
-            body: format!("{folder} を信頼するかを、エージェントのタブで選んでください"),
-            item_key: Some(format!("work:{work}")),
-            ..NoticeBody::default()
-        };
-        if send(notice) {
+        if send(trust_body(state.terminal.as_ref(), work, &name, &folder)) {
             ledger.mark_trust_notified(work)?;
         }
     }
@@ -2441,6 +2448,18 @@ echo '{"data":{"p0":{"pullRequest":{"title":"Fix","state":"OPEN","mergeable":"ME
         assert_eq!(refused.status(), 409);
         assert!(refused.text().await.unwrap().contains("タブ"));
         assert_eq!(fixture.state.ledger.lock().unwrap().question(question).unwrap().unwrap().answer, None);
+    }
+
+    #[test]
+    fn notice_about_a_folder_says_how_to_reach_a_tab_out_of_sight() {
+        let body = |terminal: &Chosen| trust_body(Some(terminal), 1, "Exports", "/w/app").body;
+        let rex = Chosen::Rex(Rex { path: "/usr/bin/false".into() });
+        assert_eq!(body(&rex), "/w/app を信頼するかを、エージェントのタブで選んでください");
+        let tmux = Chosen::Tmux(crate::tmux::Tmux::new("/usr/bin/false".into()));
+        assert_eq!(
+            body(&tmux),
+            "/w/app を信頼するかを、画面の「tmux で開く」を押し、エージェントのタブで選んでください"
+        );
     }
 
     #[tokio::test]

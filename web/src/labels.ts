@@ -10,6 +10,9 @@ import type { WorkKind } from "./generated/WorkKind";
 export type Tone = "bad" | "good" | "running" | "quiet";
 export type Label = { text: string; tone: Tone };
 
+/** Nobody sees a tab of tmux until they attach to it, which the button explains. Empty where the app shows its tabs. */
+export const reachTab = (terminal: string) => (terminal === "tmux" ? "「tmux で開く」を押し、" : "");
+
 const REVIEWS: Record<string, Label> = {
   APPROVED: { text: "レビュー承認済み", tone: "good" },
   CHANGES_REQUESTED: { text: "レビューで修正の依頼", tone: "bad" },

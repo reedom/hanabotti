@@ -16,7 +16,7 @@ pub(crate) fn fake_tmux(script: &str) -> (tempfile::TempDir, Tmux) {
 }
 
 /// Lists these panes, and shows an empty prompt in each.
-fn listing(panes: &str) -> (tempfile::TempDir, Tmux) {
+pub(crate) fn listing(panes: &str) -> (tempfile::TempDir, Tmux) {
     let screen = format!("Done.\n{RULE}\n❯ \n{RULE}\n  ⏸ manual mode on");
     fake_tmux(&format!(
         "case \"$1\" in\nlist-panes) echo '{panes}' ;;\ncapture-pane) echo '{screen}\n{DIVIDER}\n{screen}' ;;\nesac"
@@ -267,6 +267,7 @@ async fn tab_works_in_a_real_tmux() {
 
     let Shown::Attach { command: attach } = tmux.show(&half).await.unwrap() else { panic!("nobody looks at it") };
     assert_eq!(attach, format!("tmux attach -t '{}'", pane.session));
+    assert_eq!(tmux.attach_command(&half).await.unwrap(), attach);
 
     // An app that shows another session changes to the one of the tab.
     let mut attach = tmux.command(&tmux.socket);
