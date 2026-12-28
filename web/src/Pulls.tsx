@@ -3,6 +3,7 @@ import type { OnReport } from "./api";
 import { isInApp } from "./bridge";
 import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
+import type { ReachBy } from "./generated/ReachBy";
 import type { Step } from "./generated/Step";
 import type { WorkCard } from "./generated/WorkCard";
 import { Changes, DiffLink } from "./PullChanges";
@@ -13,9 +14,9 @@ import { Linked, LinksOf } from "./Linked";
 import { changedOn } from "./projects";
 import { clock, repoColor } from "./PullRow";
 import {
-  choicesOf, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, isGoing, keyOf, marksOf, nearest, notesOf, troublesOf, wordsOf,
+  choicesOf, chosenRangeOf, endedAt, type GroupKind, groupsOf, isDoubtful, isFound, isGoing, keyOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf, wordsOf,
 } from "./pullRows";
-import { reachOptions, ReachOfLater, Segments } from "./ReachPicker";
+import { ownOptions, reachOptions, ReachOfLater, type ReachWish, Segments } from "./ReachPicker";
 import { rangeText } from "./route";
 import { MarkShape, StepMark } from "./StepMark";
 import { Asking, isRowPress } from "./TicketList";
@@ -25,7 +26,7 @@ const GROUP_NAMES: Record<GroupKind, string> = { going: "進行中", today: "今
 /** Above the marks. */
 const SHORT_NAMES: Record<Step, string> = { pull: "PR", merge: "マージ", dev: "dev", qa: "QA" };
 
-const saidText = (reach: Step) => `${STEP_NAMES[reach]}まで自動で進めるようにした`;
+const saidText = ({ reach, by }: { reach: Step; by: ReachBy }) => (by === "work" ? `全体と同じ、${STEP_NAMES[reach]}までにした` : `この PR だけ ${STEP_NAMES[reach]}まで自動で進めるようにした`);
 
 /** The focus goes to `home` when the button goes away. */
 function GoBack({ onPress, home }: { onPress: () => void; home: () => HTMLElement | null | undefined }) {
@@ -41,26 +42,52 @@ export function ReachOfBuild({ build, ranges, onError }: { build: WorkCard; rang
   const box = useRef<HTMLDivElement>(null);
   const reach = build.about.reach;
   const going = ranges.pulls.filter((pull) => isGoing(pull) && (ranges.heldIn(pull) ?? "going") === "going" && choicesOf(pull).length > 0);
+  const shared = going.filter((pull) => pull.reach_by === "work");
   const { said } = ranges;
   if (reach === null) return null;
   return (
     <div ref={box}>
       <ReachOfLater build={build} onError={onError}>
-        {(wish) => said?.row === null && said.reach === wish ? (
-          <span className="same">
-            進行中の {said.from.size} 件を、{STEP_NAMES[said.reach]}までにした{" "}
-            {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => box.current?.querySelector<HTMLElement>("[aria-pressed=true]")} />}
-          </span>
-        ) : going.length > 0 && (
-          // Its place is kept, so that no row moves when it shows.
-          <button type="button" className="plain same" data-shown={going.some((pull) => nearest(pull, wish) !== pull.reach)} onClick={() => ranges.change(going.map((pull) => ({ pull, reach: nearest(pull, wish) })), wish, null)}>
-            進行中の {going.length} 件も同じにする
-          </button>
-        )}
+        {(wish) => {
+          const isShown = shared.some((pull) => nearest(pull, wish) !== pull.reach);
+          const isSaid = said?.row === null && said.reach === wish;
+          return (
+            <>
+              {isSaid && (
+                <span className="same">
+                  進行中の {said.from.size} 件を、{STEP_NAMES[said.reach]}までにした{" "}
+                  {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => box.current?.querySelector<HTMLElement>("[aria-pressed=true]")} />}
+                </span>
+              )}
+              {/* The places are kept, so that no row moves when these show. */}
+              {!isSaid && going.length > 0 && (
+                <button type="button" className="plain same" data-shown={isShown} onClick={() => ranges.change(shared.map((pull) => ({ pull, reach: nearest(pull, wish), by: "work", isShared: true })), wish, null)}>
+                  進行中の {shared.length} 件も同じにする
+                </button>
+              )}
+              {going.length > 0 && <span className="muted same-not" data-shown={shared.length < going.length && (isShown || isSaid)}>個別に選んだ {going.length - shared.length} 件は変えない</span>}
+            </>
+          );
+        }}
       </ReachOfLater>
     </div>
   );
 }
+
+/** The buttons for one pull request. Those of a build can go as far as the rest. */
+export function PullRange({ name, pull, all, ranges, children }: { name: string; pull: PullCard; all: Step | null; ranges: Ranges; children?: ReactNode }) {
+  const steps = choicesOf(pull);
+  const pick = (to: Step | "same") => ranges.change([wishFor(pull, to, all)], to === "same" ? nearest(pull, all ?? pull.reach) : to, keyOf(pull));
+  return (
+    <div className="pull-range">
+      <span>{name}</span>{" "}
+      <Segments name={name} options={all === null ? reachOptions(steps) : ownOptions(steps)} value={chosenRangeOf(pull, all)} onPick={pick} /> {children}
+    </div>
+  );
+}
+
+const wishFor = (pull: PullCard, to: Step | "same", all: Step | null): ReachWish =>
+  to === "same" ? { pull, reach: nearest(pull, all ?? pull.reach), by: "work", isSame: true } : { pull, reach: to, by: "user" };
 
 /** The same where no list of the pull requests shows. */
 export function ReachOfStart({ build, onError }: { build: WorkCard; onError: OnReport }) {
@@ -91,7 +118,7 @@ function Track({ pull, questions, hasRange, isEnded, onPick }: { pull: PullCard;
   );
 }
 
-function Details({ pull, asked, isStuck, isEnded, now, children, onPick }: { pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; /** What the page says about a change. */ children: ReactNode; onPick: ((step: Step) => void) | null }) {
+function Details({ pull, asked, isStuck, isEnded, now, all, ranges, children }: { pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; /** What the page says about a change. */ children: ReactNode; all: Step | null; /** Null when nothing can be chosen here. */ ranges: Ranges | null }) {
   const end = endOf(pull);
   const isOpen = pull.state === "open";
   const failed = isOpen ? pull.checks.filter(({ state }) => state === "failed") : [];
@@ -103,10 +130,8 @@ function Details({ pull, asked, isStuck, isEnded, now, children, onPick }: { pul
   ].filter((text) => typeof text === "string");
   return (
     <div className="pull-details">
-      {onPick && choices.length > 0 ? (
-        <p className="pull-range">
-          自動で進む範囲 <Segments name="自動で進む範囲" options={reachOptions(choices)} value={pull.reach} onPick={onPick} /> {children}
-        </p>
+      {ranges && choices.length > 0 ? (
+        <PullRange name="自動で進む範囲" pull={pull} all={all} ranges={ranges}>{children}</PullRange>
       ) : !isEnded && isGoing(pull) && <p>{rangeText(pull)}</p>}
       <dl>
         {isOpen && !isEnded && pull.needs_user && (
@@ -156,7 +181,7 @@ function Details({ pull, asked, isStuck, isEnded, now, children, onPick }: { pul
 /** What stands before the colon of a title says little. */
 const TITLE = /^([a-z]+(?:\([^)]*\))?!?:)\s*(.+)$/;
 
-function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, ranges, onToggle }: { pull: PullCard; kind: GroupKind; questions: Question[]; hasRepo: boolean; isOpen: boolean; isEnded: boolean; now: number; ranges: Ranges; onToggle: () => void }) {
+function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges, onToggle }: { pull: PullCard; kind: GroupKind; questions: Question[]; hasRepo: boolean; isOpen: boolean; isEnded: boolean; now: number; /** How far the rest goes. */ all: Step | null; ranges: Ranges; onToggle: () => void }) {
   const opener = useRef<HTMLButtonElement>(null);
   const id = useId();
   const key = keyOf(pull);
@@ -166,10 +191,10 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, ranges, onT
   const at = kind === "going" ? pull.doing_at : endedAt(pull);
   const time = at === null ? null : kind === "going" ? ago(at, now) : kind === "earlier" ? changedOn(at, now) : clock(at);
   const isChangeable = isInApp() && !isEnded;
-  const pick = (reach: Step) => ranges.change([{ pull, reach }], reach, key);
+  const pick = (reach: Step) => ranges.change([wishFor(pull, reach, all)], reach, key);
   const said = ranges.said?.row === key && (
     <span className="said">
-      {saidText(ranges.said.reach)} {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => opener.current} />}
+      {saidText(ranges.said)} {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => opener.current} />}
     </span>
   );
   const troubles = troublesOf(pull);
@@ -193,6 +218,8 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, ranges, onT
         {kind === "going" && (
           <p className="pull-now">
             {said}
+            {!said && !isEnded && all !== null && ownRangeOf(pull) && <b className="own-range">{ownRangeOf(pull)}</b>}
+            {!said && !isEnded && chosenRangeOf(pull, all) === null && <span>自動で進むのは {STEP_NAMES[pull.reach]}まで</span>}
             {asked && <Asking question={asked.id} />}
             {!asked && !isEnded && pull.state === "open" && pull.needs_user && <span className="mark waiting">あなたが確認中</span>}
             {troubles.length > 0 && <b data-tone="bad">{troubles.join("、")}</b>}
@@ -202,7 +229,7 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, ranges, onT
       </div>
       {isOpen && (
         <div id={id}>
-          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} onPick={isChangeable ? pick : null}>
+          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} all={all} ranges={isChangeable ? ranges : null}>
             {kind !== "going" && said}
           </Details>
         </div>
@@ -243,7 +270,7 @@ export function Pulls({ work, build, questions, isEnded, now, onError }: { work:
     <>
       {isEnded && <p>PR の状態は、終えたときのもの。いまの状態は GitHub で確かめる</p>}
       {build && !isEnded && <ReachOfBuild build={build} ranges={ranges} onError={onError} />}
-      <p className="hidden" role="status">{said && (said.row === null ? `進行中の ${said.from.size} 件を、${STEP_NAMES[said.reach]}までにした` : saidText(said.reach))}</p>
+      <p className="hidden" role="status">{said && (said.row === null ? `進行中の ${said.from.size} 件を、${STEP_NAMES[said.reach]}までにした` : saidText(said))}</p>
       {pulls.length > 1 && (
         <div className="pull-tools">
           <Segments
@@ -270,7 +297,7 @@ export function Pulls({ work, build, questions, isEnded, now, onError }: { work:
               {isShown && (
                 <ul>
                   {group.pulls.map((pull) => (
-                    <Row key={keyOf(pull)} pull={pull} kind={group.kind} questions={questions} hasRepo={hasRepo} isOpen={open.has(keyOf(pull))} isEnded={isEnded} now={now} ranges={ranges} onToggle={() => toggle(keyOf(pull))} />
+                    <Row key={keyOf(pull)} pull={pull} kind={group.kind} questions={questions} hasRepo={hasRepo} isOpen={open.has(keyOf(pull))} isEnded={isEnded} now={now} all={build?.about.reach ?? null} ranges={ranges} onToggle={() => toggle(keyOf(pull))} />
                   ))}
                 </ul>
               )}

@@ -11,7 +11,7 @@ import { byState, changedOn, dueLabel, inTurnOrder, parentOf, projectId, readSta
 const NOW = new Date(2026, 11, 23, 15, 0).getTime();
 const HOUR = 3_600_000;
 
-const task = (id: number, state: Task["state"], updated_at = NOW): Task => ({ id, title: `task ${id}`, note: "", state, after: [], tickets: [], pulls: [], question: null, paths: [], ahead: null, is_called: false, updated_at });
+const task = (id: number, state: Task["state"], updated_at = NOW): Task => ({ id, title: `task ${id}`, note: "", state, after: [], tickets: [], pulls: [], question: null, reach: null, paths: [], ahead: null, is_called: false, updated_at });
 
 const thread = (id: number, turn: Thread["turn"], due: string | null): Thread => ({
   id,
@@ -68,7 +68,7 @@ const ticket = (key: string, state: string, state_type: string, state_progress =
 
 const pull = (number: number, ticket: string | null): PullCard => ({
   repo: "acme/app", number, ticket, title: "", state: "open", checks: [], is_conflicting: false, review: null, doing: "", doing_at: null, needs_user: false,
-  reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, after: [], wake_at: null, checked_at: NOW, left: null, ended_at: null, added: 0, head: null,
+  reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: NOW, left: null, ended_at: null, added: 0, head: null,
 });
 
 describe("チケットの行", () => {

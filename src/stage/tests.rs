@@ -95,7 +95,7 @@ impl Film {
         let build = self.work(BUILD);
         let pull = crate::ledger::PullKey { repo: "acme/quotes".into(), number: 41 };
         let mut ledger = self.play.ledger();
-        ledger.set_reaches(&[(pull, Step::Qa)], self.now).unwrap().unwrap();
+        ledger.set_reach(&[pull], Step::Qa, self.now).unwrap().unwrap();
         ledger.set_build_reach(build.id, Step::Qa).unwrap();
     }
 
@@ -502,7 +502,7 @@ async fn a_narrower_reach_stops_there_and_a_wider_one_goes_on() {
     film.wait(5).await;
     assert_eq!(film.pull(41).state, PullState::Merged);
     let pull = crate::ledger::PullKey { repo: "acme/quotes".into(), number: 41 };
-    film.play.ledger().set_reaches(&[(pull, Step::Merge)], film.now).unwrap().unwrap();
+    film.play.ledger().set_reach(&[pull], Step::Merge, film.now).unwrap().unwrap();
     film.wait(30).await;
     assert_eq!((film.pull(41).done, film.pull(41).doing.as_str()), (Step::Merge, "終わりました"));
     film.widen();

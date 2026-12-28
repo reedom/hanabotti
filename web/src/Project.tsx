@@ -177,8 +177,8 @@ export function Project({
       {!ended && builder && builder.about.tasks.length === 0 && builder.pulls.length === 0 && <p className="muted">エージェントが作業に分けている</p>}
       {/* Before the first pull request there is no page for them. */}
       {hasStarted && <p>実装を始めた。範囲は PR の作成まで。広げるのはこの画面から</p>}
-      {isStartShown && !hasStarted && <p>PR ごとの範囲は「PR」のページで変えられる</p>}
-      {!ended && builder && (isStartShown || pulls.length === 0) && <ReachOfStart build={builder} onError={onError} />}
+      {isStartShown && !hasStarted && !hasMap && <p>PR ごとの範囲は「PR」のページで変えられる</p>}
+      {!ended && !hasMap && builder && (isStartShown || pulls.length === 0) && <ReachOfStart build={builder} onError={onError} />}
       {ended && builder && builder.about.tasks.length > 0 && (
         <TaskList title={isAlone ? "作業" : "実装の作業"} groups={allByState(builder.about.tasks)} now={now} />
       )}
@@ -212,7 +212,7 @@ export function Project({
               {unread && <p><a href={`/lessons#work-${work.id}`}>{unread}</a></p>}
               {board && builder && hasMap ? (
                 <Columns
-                  map={(place) => <RouteMap build={builder} board={board} workspace={workspace} now={now} place={place} picked={picked} onPick={pick} />}
+                  map={(place) => <RouteMap build={builder} pulls={pulls} board={board} workspace={workspace} now={now} place={place} picked={picked} onPick={pick} onError={onError} />}
                   list={lists}
                   picked={picked && textOf(picked.pick)}
                 />

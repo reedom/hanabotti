@@ -4,7 +4,8 @@ import type { Step } from "./generated/Step";
 import type { Subagent } from "./generated/Subagent";
 import type { Task } from "./generated/Task";
 import type { WorkCard } from "./generated/WorkCard";
-import { endText, isFailing, isWithin, STEPS } from "./labels";
+import { endText, isFailing, isWithin, STEP_NAMES, STEPS } from "./labels";
+import { choicesOf, ownRangeOf } from "./pullRows";
 
 /** Tasks that ended earlier are folded. */
 const FRESH_MS = 24 * 60 * 60_000;
@@ -33,6 +34,8 @@ export type Row = {
   task: Task;
   mark: TaskMark;
   subagents: Subagent[];
+  /** Where the user or another task made it stop, unlike the rest. */
+  own: string | null;
   /** What the row says below the title. */
   text: string;
 };
@@ -89,6 +92,14 @@ export const rangeText = (pull: PullCard) => `自動で進むのは${RANGES[endO
 const livePulls = (task: Task, pulls: Map<string, PullCard>) =>
   task.pulls.map((key) => pulls.get(key)).filter((pull) => pull !== undefined && pull.state !== "closed") as PullCard[];
 
+/** Once there is a pull request, that one says where it stops. */
+function ownEndOf(task: Task, pulls: PullCard[]): string | null {
+  if (pulls.length === 0) return task.reach === null || task.state === "done" ? null : `この作業だけ ${STEP_NAMES[task.reach]}まで`;
+  const own = pulls.filter((pull) => choicesOf(pull).length > 0 && ownRangeOf(pull) !== null);
+  if (pulls.length === 1) return own[0] ? ownRangeOf(own[0]) : null;
+  return own.map(({ number, reach }) => `#${number} だけ ${STEP_NAMES[reach]}まで`).join("、") || null;
+}
+
 function rowOf(task: Task, tasks: Task[], pulls: Map<string, PullCard>, running: Subagent[]): Row {
   const subagents = running.filter((one) => one.task === task.id);
   const hasStarted = (one: Task) => one.state === "done" || one.state === "running" || livePulls(one, pulls).length > 0;
@@ -107,7 +118,7 @@ function rowOf(task: Task, tasks: Task[], pulls: Map<string, PullCard>, running:
     if (task.state === "stopped" && needed.length > 0) return needed.length === 1 ? `「${needed[0]?.title}」が終わると始まる` : `ほかの作業 ${needed.length} 件が終わると始まる`;
     return task.note || task.tickets.join("、");
   };
-  return { task, mark: mark(), subagents, text: text() };
+  return { task, mark: mark(), subagents, own: ownEndOf(task, livePulls(task, pulls)), text: text() };
 }
 
 /** Tasks that share a pull request are together, also if they share it only through another task. */

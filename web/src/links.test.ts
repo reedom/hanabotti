@@ -5,7 +5,7 @@ import { aroundNumber, besideThePage, knownAbout, knownIn, numbersIn, withLinks 
 
 const pull = (repo: string, number: number): PullCard => ({
   repo, number, ticket: null, title: "", state: "open", checks: [], is_conflicting: false, review: null, doing: "", doing_at: null, needs_user: false,
-  reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, after: [], wake_at: null, checked_at: 0, left: null, ended_at: null, added: 0, head: null,
+  reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null, reach_by: "work", after: [], wake_at: null, checked_at: 0, left: null, ended_at: null, added: 0, head: null,
 });
 
 const work = (id: number, project: number | null, tickets: string[], pulls: PullCard[]): WorkCard => ({
