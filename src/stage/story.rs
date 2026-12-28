@@ -120,6 +120,8 @@ const BEATS: [(Beat, i64); 5] =
     [(Beat::GiveGoal, 0), (Beat::Answer, 30), (Beat::Gather, 180), (Beat::FailCheck, 200), (Beat::Widen, 230)];
 /// The last one is this long over, so everything that it started has settled.
 const SETTLED: i64 = 8 * MINUTE;
+/// So long that the user can go on with another thread meanwhile.
+const LOOK_UP: i64 = 45 * SECOND;
 
 /// What nobody does in the app. The one who films has it happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -859,6 +861,25 @@ pub(super) fn instructed(play: &mut Play, told: &Told, now: i64) -> Result<i64> 
             play.ledger().tell(session, &Message { text, is_spec_change: Some(true), ..Message::default() }, at)
         });
         return Ok(end);
+    }
+    if Some(work) == play.cast.main {
+        let words = told.user_request.as_deref().unwrap_or_default();
+        if words.contains("担当者の列") {
+            let answer = "足せます。CSV を書き出す所を確かめました。担当者の列も、画面と同じ名前で入れます。";
+            let end = now + LOOK_UP;
+            play.say_in(work, instruction, Some("CSV の担当者の列"), answer, end);
+            play.look_up(work, end)?;
+            return Ok(now + SECOND);
+        }
+        let sorted = [
+            ("新しい順", "分かりました。日付の新しい順に並べます。いまの PR とは分けて出します。"),
+            ("同じ日", "分かりました。同じ日のものは、金額の大きい順に並べます。"),
+        ];
+        if let Some((_, answer)) = sorted.into_iter().find(|(part, _)| words.contains(part)) {
+            let end = now + 4 * SECOND;
+            play.say_in(work, instruction, Some("一覧の並び順"), answer, end);
+            return Ok(end);
+        }
     }
     let end = now + 5 * SECOND;
     play.say(work, instruction, "分かりました。いまの作業に入れて、終わったら知らせます。", end);

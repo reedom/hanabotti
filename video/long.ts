@@ -134,6 +134,26 @@ export const long: Script = {
 
     await page.getByText("4 体が作業中").waitFor({ timeout: PATIENCE });
     await arrive();
+    const all = map.getByRole("group", { name: "これから作る PR を自動で進める範囲" });
+    await real("choose", async () => {
+      await sleep(500);
+      await look(map);
+      await sleep(1300);
+      await press(all.getByRole("button", { name: "QA 確認まで" }));
+      await sleep(1700);
+    });
+    const held = map.locator(".route-name").nth(1);
+    const own = map.getByRole("group", { name: "この作業の PR を自動で進める範囲" });
+    await real("hold", async () => {
+      await press(held);
+      await own.waitFor();
+      await sleep(900);
+      await press(own.getByRole("button", { name: "PR 作成まで" }));
+      await sleep(2100);
+      await press(held);
+      await own.waitFor({ state: "detached" });
+      await sleep(400);
+    });
     await real("route", async () => {
       await sleep(700);
       await look(map);
@@ -172,6 +192,46 @@ export const long: Script = {
       await press(time);
       await sleep(2700);
     });
+
+    await page.goto(`${origin}/`);
+    await main.click();
+    await page.getByRole("button", { name: /^会話(?!と)/ }).click();
+    const thread = tray.getByRole("textbox").first();
+    const begin = tray.getByRole("button", { name: "始める" });
+    const back = tray.getByRole("button", { name: /^スレッド一覧/ });
+    const sorting = tray.getByRole("listitem").filter({ hasText: "一覧の並び順" });
+    await thread.waitFor();
+    await look(tray, CLOSE);
+    await sleep(900);
+    await real("threads", async () => {
+      await press(thread);
+      await write("CSV にも担当者の列を足せますか", 0.8);
+      await press(begin);
+      await tray.getByText("対応中").first().waitFor({ timeout: PATIENCE });
+      await sleep(300);
+      await press(back);
+      await press(thread);
+      await write("並び順は、日付の新しい順にしたい", 0.8);
+      await press(begin);
+      await back.waitFor();
+      await sleep(300);
+      await press(back);
+    });
+    await wait("between", () => sorting.getByText("新しい返事").waitFor({ timeout: PATIENCE }));
+    await real("between", async () => {
+      await sleep(1500);
+      await press(sorting.locator("button.open"));
+      await back.waitFor();
+      await sleep(900);
+      await press(thread);
+      await write("同じ日のものは、金額の大きい順に", 0.8);
+      await press(tray.getByRole("button", { name: "送る", exact: true }));
+      await sleep(500);
+      await press(back);
+      await sleep(1300);
+    });
+    // The page keeps what stands beside it, and the next scenes need the questions there.
+    await page.getByRole("button", { name: /^回答待ち/ }).click();
 
     await next();
     await page.goto(`${origin}/inbox`);
@@ -259,7 +319,16 @@ export const long: Script = {
     await sleep(900);
     await real("reach", () => sleep(2000));
 
-    await page.goto(`${origin}/lessons`);
+    await page.goto(`${origin}/`);
+    const decided = list.getByRole("link", { name: /^あとで理解する/ }).or(page.getByRole("link", { name: /^あとで理解する/ })).first();
+    await decided.waitFor();
+    await arrive();
+    await real("decided", async () => {
+      await sleep(500);
+      await look(decided, CLOSE);
+      await sleep(1300);
+      await press(decided);
+    });
     const read = page.getByRole("button", { name: "理解した", exact: true });
     await read.waitFor();
     await look(list, CLOSE);
@@ -271,15 +340,6 @@ export const long: Script = {
       await sleep(500);
       await press(read);
       await sleep(900);
-    });
-
-    await page.goto(`${origin}/`);
-    await main.waitFor();
-    await arrive();
-    await real("empty", async () => {
-      await sleep(900);
-      await look(tray, CLOSE);
-      await sleep(2400);
     });
   },
 };
