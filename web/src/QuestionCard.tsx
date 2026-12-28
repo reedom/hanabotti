@@ -1,4 +1,5 @@
 import { changesUrl } from "./changes";
+import { DiffLink } from "./PullChanges";
 import { type ChangeEvent, type MouseEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 import { isInApp, sendWith } from "./bridge";
 import { Documents } from "./Documents";
@@ -532,7 +533,9 @@ export function QuestionCard({
           />
           {question.moving?.outcome && <p className="text"><b>結果: </b><Visible text={question.moving.outcome.text} /></p>}
           {question.background && <p className="text"><Linked text={question.background} /></p>}
-          {question.pull && <p><a href={changesUrl(question.pull)} target="_blank" rel="noreferrer">{pull} で何が変わったか</a></p>}
+          {question.pull && (
+            <p>{question.is_pull_explained ? <a href={changesUrl(question.pull)} target="_blank" rel="noreferrer">{pull} で何が変わったか</a> : <DiffLink pull={question.pull} />}</p>
+          )}
           {question.action && <Action action={question.action} />}
           {waiting.length > 1 && (
             <div className="same">

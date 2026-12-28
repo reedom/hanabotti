@@ -7,7 +7,7 @@ use super::outside::{self, CHANNEL, CHANNEL_NAME};
 use super::play::{Play, SECOND};
 use crate::away::News;
 use crate::build::{Message, Told};
-use crate::changes::{Changes, NewExplanation, Point};
+use crate::changes::{NewExplanation, Point};
 use crate::delivery::{NewPull, Step};
 use crate::feedback::format_time;
 use crate::ledger::{CheckState, Ledger, PullKey, PullState};
@@ -451,7 +451,6 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
     let start = now - 7 * HOUR;
     let new = NewPull { reach: Step::Qa, ..NewPull::new(mail(), None) };
     let status = outside::new_pull(&mail(), "通知メールの文言を直す", start);
-    play.changes.keep(&mail(), changes(&mail(), &status.head, false));
     play.github.add(&mail(), status);
     let mail_work = play.ledger().register("通知メールの文言を直す", &[new], start)?;
     play.cast.mail = mail_work;
@@ -865,19 +864,6 @@ pub(super) fn finished(play: &mut Play, pull: &PullKey, now: i64) -> Result<()> 
         tell_news(play, main, changed, "一覧を CSV で書き出せるようにする", false, now)?;
     }
     Ok(())
-}
-
-pub(super) fn changes(pull: &PullKey, head: &str, is_reviewed: bool) -> Changes {
-    if *pull == list() {
-        return outside::paged_list(head, is_reviewed);
-    }
-    let (path, patch) = match pull.repo.as_str() {
-        "acme/notices" => {
-            ("templates/reminder.txt", "@@ -1,2 +1,2 @@\n お世話になっております。\n-ご確認下さい。\n+ご確認ください。")
-        }
-        _ => ("api/quotes.py", "@@ -8,2 +8,2 @@\n # The columns of a quote.\n-COLUMNS = OLD\n+COLUMNS = NEW"),
-    };
-    outside::small_change(head, path, patch)
 }
 
 /// What the agent of the build says about a pull request.

@@ -168,7 +168,6 @@ async fn film(folder: &Folder, marker: &Marker, listener: TcpListener, scene: Sc
         key_file: path.with_file_name(app_key::FILE_NAME),
         port: marker.port,
         is_trial: false,
-        changes: play.changes.clone(),
         lookout: Arc::default(),
     };
     story::prepare(&mut play, scene, now_ms()).await?;

@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-use crate::changes::{Changes, FileChange, FileState};
 use crate::config::{Config, SlackSettings};
 use crate::feedback::{Comments, Conversation, Remark, Verdict, Written, format_time};
 use crate::github::{Merging, PullSource};
@@ -41,54 +40,6 @@ fn commit(pull: &PullKey, round: u32) -> String {
 
 fn checks(state: CheckState) -> Vec<Check> {
     CHECKS.iter().map(|name| Check { name: (*name).into(), state, url: String::new(), run: "1".into() }).collect()
-}
-
-/// Splits a list of quotes into pages. `has_limit` is after the review.
-pub(super) fn paged_list(head: &str, has_limit: bool) -> Changes {
-    let file = |path: &str, state, added, removed, patch: Option<&str>| FileChange {
-        path: path.into(),
-        previous: None,
-        state,
-        added,
-        removed,
-        patch: patch.map(str::to_string),
-    };
-    let page = "@@ -12,7 +12,8 @@ export function QuoteList({ page }) {\n   const [quotes, setQuotes] = useState([]);\n   \
-        useEffect(() => {\n-    fetchQuotes().then(setQuotes);\n-  }, []);\n+    \
-        fetchQuotes({ page, size: PAGE_SIZE }).then(setQuotes);\n+  }, [page]);\n \n   \
-        return <Table rows={quotes} />;\n+  // Pages follow below.\n }";
-    let api = "@@ -30,4 +30,5 @@ def list_quotes(request):\n     quotes = Quote.objects.order_by(\"-id\")\n-    \
-        return render(quotes)\n+    page = Paginator(quotes, request.size)\n+    return render(page.get_page(request.page))";
-    let limited = "@@ -30,4 +30,6 @@ def list_quotes(request):\n     quotes = Quote.objects.order_by(\"-id\")\n-    \
-        return render(quotes)\n+    size = min(request.size, 200)\n+    page = Paginator(quotes, size)\n+    \
-        return render(page.get_page(request.page))";
-    let (api, added) = if has_limit { (limited, 3) } else { (api, 2) };
-    let test = "@@ -0,0 +1,3 @@\n+def test_second_page_starts_after_the_first(client):\n+    \
-        rows = client.get(\"/quotes?page=2&size=100\").json()\n+    assert rows[0][\"id\"] == 900";
-    Changes {
-        head: head.into(),
-        files: vec![
-            file("web/src/QuoteList.tsx", FileState::Modified, 3, 2, Some(page)),
-            file("api/quotes.py", FileState::Modified, added, 1, Some(api)),
-            file("api/tests/test_quotes.py", FileState::Added, 3, 0, Some(test)),
-            file("web/public/empty.png", FileState::Added, 0, 0, None),
-            file("web/pnpm-lock.yaml", FileState::Modified, 40, 12, None),
-        ],
-        is_cut: false,
-    }
-}
-
-/// Changes one line of one file.
-pub(super) fn small_change(head: &str, path: &str, patch: &str) -> Changes {
-    let file = FileChange {
-        path: path.into(),
-        previous: None,
-        state: FileState::Modified,
-        added: 1,
-        removed: 1,
-        patch: Some(patch.into()),
-    };
-    Changes { head: head.into(), files: vec![file], is_cut: false }
 }
 
 /// An open pull request that GitHub would merge once its checks pass.

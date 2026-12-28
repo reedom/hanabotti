@@ -5,8 +5,8 @@ import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { Step } from "./generated/Step";
 import type { WorkCard } from "./generated/WorkCard";
-import { Changes } from "./PullChanges";
-import { changesUrl } from "./changes";
+import { Changes, DiffLink } from "./PullChanges";
+import { changesUrl, versionOf } from "./changes";
 import { useSteadyPlace } from "./keptPlace";
 import { ago, endOf, pullLabels, pullUrl, STEP_NAMES, STEPS } from "./labels";
 import { Linked, LinksOf } from "./Linked";
@@ -143,10 +143,12 @@ function Details({ pull, asked, isStuck, isEnded, now, children, onPick }: { pul
           <><dt>最後の記録</dt><dd><Linked text={pull.doing} />{pull.doing_at !== null && <> <time className="muted">{ago(pull.doing_at, now)}</time></>}</dd></>
         )}
       </dl>
-      <section aria-label="何が変わったか">
-        <h3>何が変わったか <a href={changesUrl(pull)} target="_blank" rel="noreferrer">広い画面で開く</a></h3>
-        <Changes pull={pull} latest={pull.head} />
-      </section>
+      {pull.explained_at === null ? <p><DiffLink pull={pull} /></p> : (
+        <section className="changes" aria-label="何が変わったか">
+          <h3>何が変わったか <DiffLink pull={pull} /> <a href={changesUrl(pull)} target="_blank" rel="noreferrer">広い画面で開く</a></h3>
+          <Changes pull={pull} version={versionOf(pull)} />
+        </section>
+      )}
     </div>
   );
 }

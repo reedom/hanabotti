@@ -22,7 +22,7 @@ use crate::agent;
 use crate::app_key;
 use crate::away::Away;
 use crate::build::{Instruction, Told};
-use crate::changes::{self, Changes, Explanation};
+use crate::changes::Explanation;
 use crate::chosen::Chosen;
 use crate::closing::ClosedWork;
 use crate::delivery::{Finish, Left, Step};
@@ -114,7 +114,6 @@ pub struct AppState {
     /// Whether this is the hanabotti for trying things out, which looks like the usual one otherwise.
     pub is_trial: bool,
     /// Reads what the pull requests change.
-    pub changes: Arc<changes::Reader>,
     /// Looks at a pull request before an answer moves it.
     pub lookout: Arc<Lookout>,
 }
@@ -174,7 +173,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/away/read", post(read_away))
         .route("/usage", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
         .route("/pulls/{owner}/{name}/{number}", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
-        .route("/api/changes", get(show_changes))
+        .route("/api/explanation", get(show_explanation))
         .route("/api/times", get(show_times))
         .route("/api/state", get(show_state))
         .route("/api/events", get(events))
@@ -541,30 +540,12 @@ async fn show_records(
     }))
 }
 
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-struct ChangesBody {
-    /// None when GitHub could not be read. That is not the same as no changes.
-    changes: Option<Changes>,
-    /// The commit that the last look at GitHub had found.
-    head: Option<String>,
-    explanation: Option<Explanation>,
-}
-
-/// Only registered pull requests, because the credentials reach more than those.
-async fn show_changes(
+/// Null when the agent has said nothing about it.
+async fn show_explanation(
     State(state): State<AppState>,
     Query(pull): Query<PullKey>,
-) -> Result<Json<ChangesBody>, ApiError> {
-    let (head, explanation) = {
-        let ledger = state.ledger.lock().expect("no panics while locked");
-        let head = ledger.known_head(&pull)?;
-        let head = head.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "登録した PR ではありません".to_string()))?;
-        (head, ledger.explanation(&pull)?)
-    };
-    let changes = state.changes.changes(&pull, head.as_deref().unwrap_or_default()).await;
-    let changes = changes.inspect_err(|error| eprintln!("github: could not read what {pull} changes: {error:#}")).ok();
-    Ok(Json(ChangesBody { changes, head, explanation }))
+) -> Result<Json<Option<Explanation>>, ApiError> {
+    Ok(Json(state.ledger.lock().expect("no panics while locked").explanation(&pull)?))
 }
 
 async fn show_times(
@@ -1309,6 +1290,7 @@ pub fn notice_body(notice: &Notice) -> NoticeBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changes::NewExplanation;
     use crate::claude::Surroundings;
     use crate::delivery::NewPull;
     use crate::questions::{Author, BuildPlan, Depth, NewQuestion, about_lesson};
@@ -1369,7 +1351,6 @@ mod tests {
                 terminal_trouble,
                 key_file: path.with_file_name(app_key::FILE_NAME),
                 port: PORT,
-                changes: Arc::default(),
                 lookout: Arc::default(),
             };
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1537,16 +1518,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changes_that_cannot_be_read_are_not_empty_and_other_pulls_stay_closed() {
+    async fn explanation_is_there_only_when_the_agent_wrote_one() {
         let fixture = Fixture::new().await;
-        add_work(&fixture, "block:1");
-        let answer = fixture.get("/api/changes?repo=acme/app&number=1").send().await.unwrap();
-        assert_eq!(
-            answer.json::<Value>().await.unwrap(),
-            json!({ "changes": null, "head": null, "explanation": null })
-        );
-        let other = fixture.get("/api/changes?repo=acme/secret&number=1").send().await.unwrap();
-        assert_eq!(other.status(), StatusCode::NOT_FOUND);
+        let work = add_work(&fixture, "block:1");
+        let read = async || {
+            let answer = fixture.get("/api/explanation?repo=acme/app&number=1").send().await.unwrap();
+            let board = fixture.list("/api/board").await;
+            (answer.json::<Value>().await.unwrap(), board["works"][0]["pulls"][0]["explained_at"].clone())
+        };
+        assert_eq!(read().await, (Value::Null, Value::Null));
+        {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let session = ledger.sessions().unwrap().into_iter().find(|one| one.work == work).unwrap().id;
+            let new = NewExplanation { what: "It is faster".into(), ..NewExplanation::default() };
+            ledger.explain_pull(session, &"acme/app#1".parse().unwrap(), &"a".repeat(40), &new, 7).unwrap();
+        }
+        let (explanation, at) = read().await;
+        assert_eq!((&explanation["what"], at), (&json!("It is faster"), json!(7)));
         let page = fixture.get("/pulls/acme/app/1").send().await.unwrap();
         assert_eq!(page.status(), StatusCode::OK);
     }

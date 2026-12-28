@@ -29,7 +29,11 @@ is_blocking: boolean,
 /**
  * The question whose card stands for this one, because it asked for the same action before.
  */
-shown_with: number | null, answer: Answer | null, answered_by: AnsweredBy | null, messages: Array<Message>, documents: Array<DocumentRef>, 
+shown_with: number | null, 
+/**
+ * Whether the agent of the pull request that this is about has said what it changes.
+ */
+is_pull_explained: boolean, answer: Answer | null, answered_by: AnsweredBy | null, messages: Array<Message>, documents: Array<DocumentRef>, 
 /**
  * What the user pasted into the answer.
  */

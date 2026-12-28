@@ -3970,26 +3970,17 @@ figcaption {
 }
 
 .changes {
-  display: grid;
-  gap: 18px;
   overflow-wrap: anywhere;
 }
 
-.changes h4,
-.changes h5,
 .pull-details section > h3 {
-  margin: 0;
+  margin: 0 0 8px;
   font-size: 14px;
 }
 
-.changes h5 {
-  margin: 12px 0 4px;
-  font-size: 13px;
-}
-
-/* The words of the agent stand apart from what GitHub says. */
-main > h2 + .changes {
-  margin-top: 12px;
+.changes h3 > a {
+  margin-inline-start: 8px;
+  font-weight: 400;
 }
 
 .told-change {
@@ -4003,17 +3994,14 @@ main > h2 + .changes {
 }
 
 .told-change h5 {
-  margin-bottom: 0;
+  margin: 12px 0 0;
+  font-size: 13px;
 }
 
 .told-change li {
   display: grid;
   justify-items: start;
   padding: 4px 0;
-}
-
-.told-change li button {
-  text-align: left;
 }
 
 .old-words {
@@ -4039,94 +4027,6 @@ main > h2 + .changes {
   display: block;
   max-width: 100%;
   border: 1px solid var(--line);
-}
-
-.changes ins {
-  color: var(--good);
-  text-decoration: none;
-}
-
-.changes del {
-  color: var(--bad);
-  text-decoration: none;
-}
-
-.changes details {
-  margin: 0;
-  border-top: 1px solid var(--line);
-}
-
-.changes details.made {
-  margin-top: 12px;
-}
-
-.changes summary {
-  margin: 0;
-  padding: 5px 0;
-  cursor: pointer;
-}
-
-.changes .path {
-  font: 12px/1.6 ui-monospace, Menlo, monospace;
-}
-
-.changes .counts {
-  margin-left: 8px;
-  white-space: nowrap;
-}
-
-.changes small {
-  margin-left: 8px;
-  color: var(--muted);
-}
-
-.patch {
-  max-height: 70vh;
-  margin: 0 0 10px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-}
-
-.patch table {
-  border-collapse: collapse;
-  font: 12px/1.5 ui-monospace, Menlo, monospace;
-}
-
-.patch td {
-  padding: 0 6px;
-  white-space: pre;
-}
-
-.patch td:nth-child(-n + 2) {
-  min-width: 40px;
-  color: var(--muted);
-  text-align: right;
-  user-select: none;
-}
-
-.patch td:last-child {
-  width: 100%;
-}
-
-.patch [data-kind="added"] {
-  background: light-dark(#e2f3ea, #1d3a33);
-}
-
-.patch [data-kind="removed"] {
-  background: light-dark(#fbe7e2, #43261f);
-}
-
-.patch [data-kind="place"],
-.patch [data-kind="note"] {
-  background: var(--inset);
-  color: var(--muted);
-}
-
-.patch [data-found] {
-  outline: 2px solid var(--link);
-  outline-offset: -2px;
 }
 
 .usage h2 {

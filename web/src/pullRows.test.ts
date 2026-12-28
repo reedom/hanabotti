@@ -8,7 +8,7 @@ const HOUR = 3_600_000;
 
 const pull = (number: number, changes: Partial<PullCard> = {}): PullCard => ({
   repo: "acme/app", number, ticket: null, title: `feat: list ${number}`, state: "open", checks: [], is_conflicting: false, review: null,
-  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false,
+  doing: "", doing_at: null, needs_user: false, reach: "qa", last: "qa", done: "pull", results: [], merge_block: null, is_without_ci: false, explained_at: null,
   after: [], wake_at: null, checked_at: 1, left: null, ended_at: null, added: number, head: null, ...changes,
 });
 const result = (changes: Partial<StepResult> = {}): StepResult => ({ step: "dev", is_ok: true, is_checked: true, text: "", unchecked: null, at: NOW, ...changes });
