@@ -59,7 +59,7 @@ pub const USAGE: &str = "usage:
   hanabotti rules [PART]                      the rules that a new agent of your work would get now, without the records
   hanabotti restart WORK                      restarts its agent with the same conversation as soon as it has nothing to do
   hanabotti pr set OWNER/NAME#NUMBER --doing TEXT
-  hanabotti pr add OWNER/NAME#NUMBER --like OWNER/NAME#NUMBER
+  hanabotti pr add OWNER/NAME#NUMBER --like OWNER/NAME#NUMBER [--task TASK]...
   hanabotti pr add OWNER/NAME#NUMBER [--ticket KEY-1] [--task TASK]... [--after OWNER/NAME#NUMBER]...   only in a build
   hanabotti pr move OWNER/NAME#NUMBER < JSON  (reason), asks the user whether your work takes over a pull request of a work
                                               without an agent, or an older one that no work has. Only the answer moves it
@@ -167,7 +167,7 @@ enum Command {
     Rules { part: usize },
     Resume { work: i64 },
     SetDoing { pull: PullKey, doing: String },
-    AddPull { pull: PullKey, like: PullKey },
+    AddPull { pull: PullKey, like: PullKey, tasks: Vec<i64> },
     AddBuildPull { pull: PullKey, options: PullOptions },
     MovePull { pull: PullKey },
     SetPullTasks { pull: PullKey, tasks: Vec<i64> },
@@ -853,6 +853,13 @@ fn parse_pull_options(options: &[&str]) -> Result<PullOptions> {
     Ok(parsed)
 }
 
+fn parse_tasks(options: &[&str]) -> Result<Vec<i64>> {
+    match parse_pull_options(options)? {
+        PullOptions { ticket: None, tasks, after } if after.is_empty() => Ok(tasks),
+        _ => bail!("{USAGE}"),
+    }
+}
+
 /// The pull requests that a question or a message stops. None stands for all.
 type Stops = Option<Vec<PullKey>>;
 
@@ -961,17 +968,17 @@ fn parse(arguments: &[String]) -> Result<Command> {
         ["pr", "set", pull, "--doing", doing] => {
             Ok(Command::SetDoing { pull: pull.parse()?, doing: doing.to_string() })
         }
-        ["pr", "add", pull, "--like", like] => Ok(Command::AddPull { pull: pull.parse()?, like: like.parse()? }),
+        ["pr", "add", pull, "--like", like, ref tasks @ ..] => {
+            let tasks = parse_tasks(tasks)?;
+            Ok(Command::AddPull { pull: pull.parse()?, like: like.parse()?, tasks })
+        }
         ["pr", "add", pull, ref options @ ..] => {
             Ok(Command::AddBuildPull { pull: pull.parse()?, options: parse_pull_options(options)? })
         }
         ["pr", "move", pull] => Ok(Command::MovePull { pull: pull.parse()? }),
-        ["pr", "tasks", pull, ref options @ ..] => match parse_pull_options(options)? {
-            PullOptions { ticket: None, tasks, after } if after.is_empty() => {
-                Ok(Command::SetPullTasks { pull: pull.parse()?, tasks })
-            }
-            _ => bail!("{USAGE}"),
-        },
+        ["pr", "tasks", pull, ref tasks @ ..] => {
+            Ok(Command::SetPullTasks { pull: pull.parse()?, tasks: parse_tasks(tasks)? })
+        }
         ["pr", "order", pull, ref after @ ..] => {
             Ok(Command::SetPullOrder { pull: pull.parse()?, after: parse_after(after)? })
         }
@@ -1498,12 +1505,12 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             };
             change_project(&mut ledger, work, change).await?
         }
-        Command::AddPull { pull, like } => {
+        Command::AddPull { pull, like, tasks } => {
             let session = session()?;
             let config = Config::load()?;
             let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
             let last = config.policy(&pull.repo).last_for(Some(&status));
-            ledger.add_pull_like(session, &pull, last, &status.created_at, &like)?;
+            ledger.add_pull_like(session, &pull, last, &status.created_at, &like, &tasks)?;
             json!({ "ok": true })
         }
         Command::AddBuildPull { pull, options: PullOptions { ticket, tasks, after } } => {
@@ -1511,7 +1518,8 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             let config = Config::load()?;
             let (pull, status) = look_up(&config, &[pull]).await?.remove(0);
             let policy = config.policy(&pull.repo);
-            let new = NewPull { pull, ticket, reach: policy.reach, last: policy.last_for(Some(&status)) };
+            let last = policy.last_for(Some(&status));
+            let new = NewPull { reach: policy.reach, last, ..NewPull::new(pull, ticket) };
             ledger.add_build_pull(session, &new, &status.created_at, &after, &tasks)?;
             json!({ "ok": true })
         }
@@ -1524,7 +1532,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             json!({ "question": ledger.ask_to_move(session, &look, &reason, now_ms())? })
         }
         Command::SetPullTasks { pull, tasks } => {
-            ledger.set_pull_tasks(session()?, &pull, &tasks)?;
+            ledger.set_pull_tasks(session()?, &pull, &tasks, now_ms())?;
             json!({ "ok": true })
         }
         Command::SetPullOrder { pull, after } => {
@@ -2074,6 +2082,7 @@ mod tests {
             "pr move acme/app",
             "pr move acme/app#1 --reason x",
             "pr add acme/app#1 --after acme/app#2 --like acme/app#3",
+            "pr add acme/app#1 --like acme/app#3 --after acme/app#2",
             "pr order acme/app#1 --ticket DEMO-1",
             "task start x",
             "finish 1",

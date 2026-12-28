@@ -3,6 +3,7 @@ import type { Block } from "./Block";
 import type { Check } from "./Check";
 import type { Left } from "./Left";
 import type { PullState } from "./PullState";
+import type { ReachBy } from "./ReachBy";
 import type { Step } from "./Step";
 import type { StepResult } from "./StepResult";
 
@@ -14,7 +15,7 @@ head: string | null, state: PullState, checks: Array<Check>, is_conflicting: boo
 /**
  * How far it goes without the user.
  */
-reach: Step, 
+reach: Step, reach_by: ReachBy, 
 /**
  * The last step that exists for it.
  */

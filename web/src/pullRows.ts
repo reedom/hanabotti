@@ -88,6 +88,16 @@ export function nearest(pull: PullCard, wish: Step): Step {
   return choices.findLast((step) => isWithin(step, wish)) ?? (choices[0] as Step);
 }
 
+/** What the row says about a range that a change of many leaves alone. */
+export const ownRangeOf = (pull: PullCard) => (pull.reach_by === "work" ? null : `この PR だけ ${STEP_NAMES[pull.reach]}まで`);
+
+/** What the buttons for it show as chosen. A pull request does not follow a later change for all, so it can go another way
+ * than the rest although nobody chose that for it. Then none is chosen, and each of them can be pressed. */
+export function chosenRangeOf(pull: PullCard, all: Step | null): Step | "same" | null {
+  if (all === null || pull.reach_by !== "work") return pull.reach;
+  return pull.reach === nearest(pull, all) ? "same" : null;
+}
+
 /** Whether it has not gone further than where it was to stop before. */
 export const canReturn = (pull: PullCard, before: Step) => choicesOf(pull).some((step) => step === before);
 

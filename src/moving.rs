@@ -495,7 +495,7 @@ fn take_over(connection: &Connection, work: i64, from: &Registered, reach: Step,
     hand_over_news(connection, work, from, now)?;
     // The commit that hanabotti tried to merge stays, so that nothing tries it again without the user.
     connection.execute(
-        "UPDATE pulls SET work = ?3, reach = ?4, last = ?5, is_ended = 0, ready_head = NULL, without_ci = NULL,
+        "UPDATE pulls SET work = ?3, reach = ?4, reach_by = 'work', last = ?5, is_ended = 0, ready_head = NULL, without_ci = NULL,
              merge_block = ?6, wake_at = NULL, notified_reach = NULL, doing = '', doing_at = NULL
          WHERE repo = ?1 AND number = ?2",
         params![pull.repo, pull.number, work, word(&reach)?, word(&last)?, word(&Block::NotReady)?],

@@ -16,6 +16,7 @@ use crate::pictures;
 use crate::projects::{self, Phase, TaskState, WorkKind};
 use crate::questions::{self, Author, BuildPlan, NewQuestion, Refused};
 use crate::quotes::{self, Quote};
+use crate::reach;
 use crate::topics::{self, TopicRef};
 use crate::workspace::{self, SITE, Site};
 
@@ -1143,7 +1144,7 @@ impl Ledger {
         Ok(())
     }
 
-    /// Adds a pull request of a build. It goes as far as the user chose for the build, unless `new` says less.
+    /// Adds a pull request of a build. It goes as far as the user chose for its tasks or the build, unless `new` says less.
     pub fn add_build_pull(
         &mut self,
         session: i64,
@@ -1159,8 +1160,9 @@ impl Ledger {
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let chosen = delivery::chosen_reach(&transaction, work)?;
         let chosen = chosen.context("only a build can add a pull request without --like")?;
+        let (chosen, by) = reach::reach_of_new(&transaction, work, &new.pull, tasks, chosen)?;
         delivery::require_newer(&transaction, work, &new.pull, created_at)?;
-        insert_pull(&transaction, work, &NewPull { reach: chosen.min(new.reach), ..new.clone() })?;
+        insert_pull(&transaction, work, &NewPull { reach: chosen.min(new.reach), by, ..new.clone() })?;
         set_order(&transaction, work, &new.pull, after)?;
         history::set_tasks(&transaction, work, &new.pull, tasks)?;
         transaction.commit()?;
@@ -2067,7 +2069,7 @@ pub(crate) mod tests {
         let (_directory, mut ledger, _, session) = building();
         add(&mut ledger, session, 1, &[]).unwrap();
         ledger.connection.execute("UPDATE works SET reach = 'pull' WHERE id = 2", []).unwrap();
-        ledger.add_pull_like(session, &pull(2), Step::Qa, "2999-01-01T00:00:00Z", &pull(1)).unwrap();
+        ledger.add_pull_like(session, &pull(2), Step::Qa, "2999-01-01T00:00:00Z", &pull(1), &[]).unwrap();
         assert_eq!(ledger.board().unwrap()[1].pulls[1].reach, Step::Pull);
     }
 

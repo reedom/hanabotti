@@ -6,6 +6,7 @@ use hanabotti::delivery::Step;
 use hanabotti::ledger::{DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus};
 use hanabotti::moving::Look;
 use hanabotti::questions::{Answer, BuildPlan, NewQuestion, PromptAnswer, QuestionKind, ToolCall};
+use hanabotti::reach::{ReachBy, ReachChange};
 use serde_json::Value;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -427,7 +428,18 @@ fn foreign_or_missing_pulls_are_rejected() {
 #[test]
 fn added_pull_keeps_the_reach() {
     let (_directory, database, mut ledger, session) = managed();
-    ledger.set_reaches(&[("acme/app#1".parse().unwrap(), Step::Dev)], 2).unwrap().unwrap();
+    ledger
+        .set_reaches(
+            &[ReachChange {
+                pull: "acme/app#1".parse().unwrap(),
+                reach: Some(Step::Dev),
+                by: ReachBy::User,
+                is_shared: false,
+            }],
+            2,
+        )
+        .unwrap()
+        .unwrap();
     let add = |pull: &str, like: &str, session| run(&database, session, &["pr", "add", pull, "--like", like]);
     json(&add("acme/app#2", "acme/app#1", Some(session)));
     assert_eq!(pulls(&database)[1], owned(("acme/app", "dev", "qa")));

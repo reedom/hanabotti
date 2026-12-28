@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { TimeAxis, OneBar } from "./TimeMap";
 import type { Times } from "./generated/Times";
 import { linearUrl, pullUrl } from "./labels";
@@ -7,7 +8,7 @@ import { Asking } from "./TicketList";
 import { breakdownOf, clock, happeningsOf, KIND_TEXTS, lengthText, scaleOf, spanOf, sumsOf, type TimeRow } from "./timeline";
 
 /** What there is to say about one task, or about a pull request without any. */
-export function Details({ row, stops, time, workspace, isHeaded = false }: { row: Row | undefined; stops: Stop[]; time?: TimeRow | undefined; workspace: string | null; /** The title and the tickets are above it already. */ isHeaded?: boolean }) {
+export function Details({ row, stops, time, workspace, isHeaded = false, children }: { row: Row | undefined; stops: Stop[]; time?: TimeRow | undefined; workspace: string | null; /** The title and the tickets are above it already. */ isHeaded?: boolean; /** How far it goes. */ children: ReactNode }) {
   const own = row ? stops.filter(({ pull }) => row.task.pulls.includes(keyOf(pull))) : stops;
   const labels = row?.subagents.flatMap(({ label }) => label ?? []) ?? [];
   return (
@@ -24,6 +25,7 @@ export function Details({ row, stops, time, workspace, isHeaded = false }: { row
         </p>
       ))}
       {row && row.task.question !== null && <p><Asking question={row.task.question} /></p>}
+      {children}
     </div>
   );
 }
@@ -36,12 +38,12 @@ function Tickets({ keys, workspace }: { keys: string[]; workspace: string | null
 }
 
 /** Where the time of one task went. `width` is what its bar has. */
-export function OneTask({ row, stops, time, times, width, workspace, now }: { row: Row | undefined; stops: Stop[]; time: TimeRow; times: Times; width: number; workspace: string | null; now: number }) {
+export function OneTask({ row, stops, time, times, width, workspace, now, children }: { row: Row | undefined; stops: Stop[]; time: TimeRow; times: Times; width: number; workspace: string | null; now: number; /** How far it goes. */ children: ReactNode }) {
   const own = row ? stops.filter(({ pull }) => row.task.pulls.includes(keyOf(pull))) : stops;
   const span = spanOf(time);
   const scale = span && scaleOf([time], width, now, span);
   const happenings = happeningsOf(row?.task.id ?? null, own.map(({ pull }) => pull), times, now);
-  const hasDetails = stops.length > 0 || Boolean(row && (row.task.note || row.subagents.length > 0 || row.task.question !== null));
+  const hasDetails = stops.length > 0 || Boolean(children) || Boolean(row && (row.task.note || row.subagents.length > 0 || row.task.question !== null));
   return (
     <article className="one-task" data-part={row ? `作業 ${row.task.id}` : own.map(({ pull }) => `PR ${keyOf(pull)}`).join("、")}>
       <h4>{row ? <Linked text={row.task.title} /> : own[0]?.pull.title || time.key}</h4>
@@ -75,7 +77,7 @@ export function OneTask({ row, stops, time, times, width, workspace, now }: { ro
           ))}
         </ul>
       )}
-      {hasDetails && <Details row={row} stops={stops} workspace={workspace} isHeaded />}
+      {hasDetails && <Details row={row} stops={stops} workspace={workspace} isHeaded>{children}</Details>}
     </article>
   );
 }
