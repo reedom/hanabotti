@@ -60,8 +60,8 @@ function filmed(film: Film, at: number) {
   const pressed = film.presses.findLast((press) => press <= at);
   const age = pressed === undefined ? 1 : (at - pressed) / RING;
   const frame = film.frames.findLast((one) => one.at <= at) ?? film.frames[0];
-  const keys = film.keys.find(({ from, to }) => from <= at && at <= to)?.text ?? null;
-  return { keys, file: `film/${basename(frame.file)}`, view, pointer, ring: age < 1 ? { ...pointer, size: 30 + 90 * age, opacity: 1 - age } : null };
+  const hint = film.hints.find(({ from, to }) => from <= at && at <= to)?.rows ?? null;
+  return { hint, file: `film/${basename(frame.file)}`, view, pointer, ring: age < 1 ? { ...pointer, size: 30 + 90 * age, opacity: 1 - age } : null };
 }
 
 function terminal(seconds: number, length: number) {

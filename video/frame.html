@@ -13,7 +13,9 @@
   #caption { position: absolute; inset: auto 0 0; height: 150px; display: grid; place-items: center; background: #17212b; color: #fff; font-size: 50px; font-weight: 600; letter-spacing: 0.02em; }
   #caption { white-space: pre-line; text-align: center; }
   #caption[data-long="true"] { font-size: 42px; line-height: 1.4; }
-  #keys { position: absolute; left: 50%; bottom: 174px; transform: translateX(-50%); padding: 10px 28px; border-radius: 14px; background: #17212be6; color: #fff; font-size: 32px; font-weight: 600; }
+  #hint { position: absolute; right: 36px; bottom: 170px; display: grid; gap: 4px; padding: 14px; border-radius: 16px; background: #17212bf2; font-size: 28px; white-space: nowrap; }
+  #hint p { display: grid; grid-template-columns: 170px auto; padding: 6px 14px; border-radius: 9px; color: #b4c0cb; }
+  #hint p[data-used="true"] { background: #d9822b; color: #17212b; font-weight: 700; }
   #fade { position: absolute; inset: 0; background: #17212b; pointer-events: none; }
   [hidden] { display: none !important; }
 
@@ -41,7 +43,7 @@
 </div>
 <div id="caption"></div>
 <div id="fast">早送り</div>
-<div id="keys"></div>
+<div id="hint"></div>
 <div id="fade"></div>
 <script>
   const by = (id) => document.getElementById(id);
@@ -52,7 +54,7 @@
   let shown = null;
 
   /** Draws one picture of the video. `compose.ts` says what is on it. */
-  window.draw = async ({ file, view, pointer, ring, keys, terminal, end, isFast, caption, dark }) => {
+  window.draw = async ({ file, view, pointer, ring, hint, terminal, end, isFast, caption, dark }) => {
     by("picture").hidden = !file;
     if (file && file !== shown) {
       by("picture").src = file;
@@ -84,8 +86,13 @@
     by("more").hidden = !end?.more.length;
     by("more").textContent = end?.more.join("\n") ?? "";
     by("more").style.visibility = end?.isMoreShown ? "visible" : "hidden";
-    by("keys").hidden = !keys;
-    by("keys").textContent = keys ?? "";
+    by("hint").hidden = !hint;
+    by("hint").replaceChildren(...(hint ?? []).map(({ name, keys, isUsed }) => {
+      const row = document.createElement("p");
+      row.dataset.used = isUsed;
+      row.append(...[name, keys].map((text) => Object.assign(document.createElement("span"), { textContent: text })));
+      return row;
+    }));
     by("fast").hidden = !isFast;
     by("caption").hidden = Boolean(end);
     by("caption").dataset.long = caption.includes("\n");

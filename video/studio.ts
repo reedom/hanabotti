@@ -8,6 +8,9 @@ import { promisify } from "node:util";
 import { type Browser, chromium, type Locator, type Page } from "playwright-core";
 import { ease, type Part } from "./timeline.ts";
 
+/** Which keys do what. The one in use stands out. */
+export type Hint = { rows: { name: string; keys: string; isUsed: boolean }[] };
+
 /** The size of the pages in the video, half of what is filmed. */
 export const PAGE = { width: 1360, height: 658 };
 export type Box = { x: number; y: number; width: number; height: number };
@@ -21,7 +24,7 @@ export type Film = {
   /** What fills the picture from then on. */
   views: { at: number; box: Box }[];
   /** What the user holds down meanwhile, which nobody would see. */
-  keys: { from: number; to: number; text: string }[];
+  hints: ({ from: number; to: number } & Hint)[];
 };
 
 /** The one that the story opens first. */
@@ -128,7 +131,9 @@ export type Studio = {
   boxOf: (place: Locator) => Promise<Box>;
   point: (place: Locator, seconds?: number) => Promise<void>;
   press: (place: Locator) => Promise<void>;
-  drag: (from: Point, to: Point, keys: { names: string[]; text: string }, seconds?: number) => Promise<void>;
+  drag: (from: Point, to: Point, keys: string[], seconds?: number) => Promise<void>;
+  /** Stays until the returned function is called. */
+  hint: (rows: Hint["rows"]) => () => void;
   write: (text: string, seconds: number) => Promise<void>;
   scrollTo: (place: Locator) => Promise<void>;
 };
@@ -144,7 +149,7 @@ export async function shoot(folder: string, { scene, play }: Script): Promise<Fi
   try {
     const { origin, key, next } = (stage = await startStage(data, scene));
     const page = await openPage(browser, origin, key);
-    const film: Film = { parts: [], frames: [], moves: [{ from: 0, to: 0, x: 780, y: 520 }], presses: [], views: [], keys: [] };
+    const film: Film = { parts: [], frames: [], moves: [{ from: 0, to: 0, x: 780, y: 520 }], presses: [], views: [], hints: [] };
     const began = Date.now() / 1000;
     const now = () => Date.now() / 1000 - began;
 
@@ -206,12 +211,12 @@ export async function shoot(folder: string, { scene, play }: Script): Promise<Fi
       await sleep(400);
     };
     /** Follows the pointer closely, because the page draws what is marked. */
-    const drag = async (from: Point, to: Point, keys: { names: string[]; text: string }, seconds = 1.6) => {
+    const drag = async (from: Point, to: Point, keys: string[], seconds = 1.6) => {
       const start = now();
       film.moves.push({ from: start, to: start + 0.6, ...from });
       await sleep(600);
       await page.mouse.move(from.x, from.y);
-      for (const name of keys.names) await page.keyboard.down(name);
+      for (const name of keys) await page.keyboard.down(name);
       await sleep(300);
       film.presses.push(now());
       await page.mouse.down();
@@ -224,8 +229,11 @@ export async function shoot(folder: string, { scene, play }: Script): Promise<Fi
       await page.mouse.move(to.x, to.y);
       await sleep(300);
       await page.mouse.up();
-      for (const name of keys.names) await page.keyboard.up(name);
-      film.keys.push({ from: start + 0.6, to: now(), text: keys.text });
+      for (const name of keys) await page.keyboard.up(name);
+    };
+    const hint = (rows: Hint["rows"]) => {
+      const from = now();
+      return () => { film.hints.push({ from, to: now(), rows }); };
     };
     const write = async (text: string, seconds: number) => {
       for (const letter of text) {
@@ -234,7 +242,7 @@ export async function shoot(folder: string, { scene, play }: Script): Promise<Fi
       }
     };
 
-    await play({ page, origin, next, works, pull, real, wait, look, lookFrom, boxOf, point, press, drag, write, scrollTo });
+    await play({ page, origin, next, works, pull, real, wait, look, lookFrom, boxOf, point, press, drag, hint, write, scrollTo });
     return film;
   } finally {
     await browser.close();

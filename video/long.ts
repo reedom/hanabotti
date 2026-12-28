@@ -4,7 +4,7 @@ import { CLOSE, PATIENCE, type Script, until } from "./studio.ts";
 /** Follows one project from the first words of the user to the end, and shows how the other services take part. */
 export const long: Script = {
   scene: null,
-  play: async ({ page, origin, next, works, pull, real, wait, look, lookFrom, boxOf, point, press, drag, write, scrollTo }) => {
+  play: async ({ page, origin, next, works, pull, real, wait, look, lookFrom, boxOf, point, press, drag, hint, write, scrollTo }) => {
     const list = page.getByRole("main");
     const main = list.getByRole("link", { name: "見積書の一覧を速くする", exact: true });
     const copies = list.getByRole("link", { name: "請求書の控えを自動で送る", exact: true });
@@ -92,12 +92,18 @@ export const long: Script = {
     await real("ask", async () => {
       const { x, y, width, height } = await boxOf(inside.locator("#ahead"));
       const place = { from: { x: x + 5, y: y + 5 }, to: { x: x + Math.min(width, 380), y: y + height - 5 } };
-      await drag(place.from, place.to, { names: ["Alt", "Meta"], text: "⌥ Option と ⌘ Command を押しながら" }, 1);
+      const hideHint = hint([
+        { name: "文字を選ぶ", keys: "⌥ Option を押しながらドラッグ", isUsed: false },
+        { name: "図を囲む", keys: "⌥ Option + ⌘ Command を押しながらドラッグ", isUsed: true },
+      ]);
+      await sleep(1000);
+      await drag(place.from, place.to, ["Alt", "Meta"], 1);
       await panel.waitFor();
       await look(panel, CLOSE);
       await sleep(800);
       await write("これなに？", 0.6);
       await sleep(200);
+      hideHint();
       await press(panel.getByRole("button", { name: "聞く", exact: true }));
       await sleep(300);
     });
