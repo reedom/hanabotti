@@ -218,15 +218,6 @@ export function useConversation(work: number | null, at: TopicAt, isShown: boole
   return { conversation, readOlder, reload, hasFailed, isGone };
 }
 
-/** All of a thread from its start. Fails rather than leave something out. */
-export async function loadWhole(work: number, topic: number): Promise<Conversation> {
-  const response = await fetch(`/api/conversation?${new URLSearchParams({ work: `${work}`, topic: `${topic}`, older: "false", from: "0" })}`);
-  if (!response.ok) throw new Error(await response.text());
-  const conversation: Conversation = await response.json();
-  if (conversation.left > 0) throw new Error("a part of the thread is missing");
-  return conversation;
-}
-
 /** The threads with one agent, the one with the latest word first. Null until they have come since the list shows. */
 export function useTopics(work: number | null, isShown: boolean, board: BoardBody | null): { topics: Topic[] | null; hasFailed: boolean; reload: () => void } {
   const [topics, setTopics] = useState<Topic[] | null>(null);
