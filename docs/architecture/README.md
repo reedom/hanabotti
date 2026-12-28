@@ -19,7 +19,7 @@ kusara:
 
 # hanabotti の作り
 
-いまの作りを図で説明する。計画中のものは載せない。使い方は [README](../../README.md)、作り方を決めたときの記録は [コンシェルジュ 設計](../2026-12-22-concierge-design.md) にある。
+いまの作りを図で説明する。計画中のものは載せない。使い方は [hanabotti の使い方](../guide/manual.md)、作り方を決めたときの記録は [コンシェルジュ 設計](../2026-12-22-concierge-design.md) にある。
 
 「オーナー」は hanabotti を使い、許可を出し、最後に決める人。「エージェント」は、仕事を受け持つ Claude Code。
 
