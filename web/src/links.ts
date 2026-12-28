@@ -66,8 +66,8 @@ function linkTo(url: string): Link {
 }
 
 /** Any address with https, and one with http on this computer. The host of the latter must end where it seems to. */
-const ADDRESS =
-  /(https:\/\/[!#-&*-;=?-~]*[#-&*+\-/-9=@-~]|http:\/\/(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?![\w@%-]|[.:][\w@])(?:[/?#][!#-&*-;=?-~]*[#-&*+\-/-9=@-~]|\/)?)/;
+export const ADDRESS =
+  /(https:\/\/[\w!#$%&*+,\-./:;=?@[\\\]^`{|}~]*[\w#$%&*+\-/=@[\\\]^`{|}~]|http:\/\/(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?![\w@%-]|[.:][\w@])(?:[/?#][\w!#$%&*+,\-./:;=?@[\\\]^`{|}~]*[\w#$%&*+\-/=@[\\\]^`{|}~]|\/)?)/;
 
 const isLocal = (hostname: string) => /^(?:(?:.+\.)?localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
 
