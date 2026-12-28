@@ -140,14 +140,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func open(_ target: NoticeTarget) {
         let key: String
         switch target {
-        case .window: return window.show()
+        case .window:
+            window.show()
+            return
         case .question(let question): return window.show(question: question)
         case .page(let place): return window.show(place)
         case .item(let item): key = item
         }
         Task {
             do {
-                try await client.open(itemKey: key)
+                window.tell(try await client.open(itemKey: key))
             } catch {
                 NSLog("could not open an item: \(error)")
                 window.show()

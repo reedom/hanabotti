@@ -58,7 +58,8 @@ final class PageWindows {
         }
     }
 
-    func show() {
+    @discardableResult
+    func show() -> NSWindow {
         let isFirst = !isBack
         bringBack { $0.orderFront(nil) }
         // The first time, the tab that was in front is in front again.
@@ -67,6 +68,30 @@ final class PageWindows {
         if isFirst { fillScreens() }
         NSApp.activate()
         addWaiting()
+        return front
+    }
+
+    /// Tells the user what is left to do before they see what they opened. The page they had open stays.
+    func tell(_ shown: Shown) {
+        tell(shown) { [self] window in
+            guard let window else { return show() }
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            return window
+        }
+    }
+
+    /// `bringToFront` gets the window in sight, if there is one, and returns the one that is in front then.
+    func tell(_ shown: Shown, by bringToFront: (NSWindow?) -> NSWindow) {
+        guard !shown.isInFront else { return }
+        let front = bringToFront(windowInSight)
+        (tabs.values.map(\.page).first { $0.window === front } ?? main).tell(shown)
+    }
+
+    private var windowInSight: NSWindow? {
+        let ours = [main.window] + tabs.values.map(\.page.window)
+        let front = NSApplication.shared.orderedWindows.first { $0.isVisible && ours.contains($0) }
+        return front?.tabGroup?.selectedWindow ?? front
     }
 
     /// Builds the windows as they were, before any of them shows. A tab that joins later may end up in its own window.

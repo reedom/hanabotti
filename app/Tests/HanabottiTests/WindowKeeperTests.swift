@@ -74,6 +74,42 @@ private final class Displays {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        (#"{"kind":"front"}"#, false), (#"{"kind":"select","group":"shop"}"#, true), (#"{"kind":"behind"}"#, true),
+        (#"{"kind":"attach","command":"tmux attach"}"#, true),
+    ])
+    func windowComesToTheFrontOnlyWhenSomethingIsLeftToDo(answer: String, comes: Bool) async throws {
+        try await withStore { store in
+            let screen = try #require(NSScreen.screens.first).visibleFrame
+            let place = try #require(
+                WindowPlace(
+                    frame: CGRect(x: screen.minX + 10, y: screen.minY + 10, width: 700, height: 500),
+                    on: WindowKeeper.connected()))
+            let pages = [WindowLayout.Page(path: "/", isMain: true), .init(path: "/projects/3")]
+            store.set(
+                try JSONEncoder().encode(WindowLayout(windows: [.init(place: place, pages: pages, selected: 1)])),
+                forKey: "windowLayout")
+            let app = start(store)
+            defer { end(app) }
+            let tab = try #require(app.windows.first { $0.isVisible })
+            var brought: [NSWindow?] = []
+            app.tell(try Shown(answer: Data(answer.utf8))) { window in
+                brought.append(window)
+                return window ?? tab
+            }
+            // The tab that the user had open, not the list.
+            #expect(brought == (comes ? [tab] : []))
+
+            end(app)
+            brought = []
+            app.tell(try Shown(answer: Data(answer.utf8))) { window in
+                brought.append(window)
+                return window ?? tab
+            }
+            #expect(brought == (comes ? [nil] : []))
+        }
+    }
+
     /// macOS itself notes nothing then.
     @Test(.timeLimit(.minutes(1))) func moveCountsWhileAnotherTabIsInFront() async throws {
         try await withStore { store in

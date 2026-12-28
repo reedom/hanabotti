@@ -19,8 +19,13 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     private let onClose: () -> Void
     private let onNoticeSettings: () -> Void
     private var permission: NoticePermission?
+    /// What no page has heard yet.
+    private var untold: Shown?
+    /// The connection was lost, and the page loads again once it is back.
+    private var isOutdated = false
     private var title: NSKeyValueObservation?
     private var address: NSKeyValueObservation?
+    private var loading: NSKeyValueObservation?
     /// Another part of the page shows, or another page.
     var onMove: () -> Void = {}
     var onNoFullScreen: () -> Void = {}
@@ -74,6 +79,10 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         address = webView.observe(\.url) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.onMove() }
         }
+        // Also ends when another page could not load, and the one from before stays.
+        loading = webView.observe(\.isLoading) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.tellPage() }
+        }
     }
 
     private func showTitle() {
@@ -99,6 +108,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     /// Tells the page what the stream of the app said.
     func report(_ news: PageNews) {
+        if news == .lost { isOutdated = true }
         webView.evaluateJavaScript("window.hanabottiEvents?.dispatchEvent(new Event('\(news.rawValue)'));")
     }
 
@@ -112,9 +122,28 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             """)
     }
 
+    /// Tells the page what is left for the user to do before they see what they opened.
+    func tell(_ shown: Shown) {
+        untold = shown
+        tellPage()
+    }
+
+    /// Waits while another page is on its way. The page takes it away, because nothing there listens until it is drawn.
+    private func tellPage() {
+        guard let shown = untold, webView.url != nil, !webView.isLoading, !isOutdated else { return }
+        untold = nil
+        webView.callAsyncJavaScript(
+            """
+            window.hanabottiShown = JSON.parse(answer);
+            window.hanabottiEvents?.dispatchEvent(new Event('shown'));
+            """, arguments: ["answer": shown.answer], in: nil, in: .page)
+    }
+
     /// A page that has just loaded knows nothing yet.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isOutdated = false
         if let permission { show(permission) }
+        tellPage()
     }
 
     /// Whether the user is writing, so that nothing may take the keyboard away.
@@ -138,6 +167,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         menu.forget(in: webView.configuration.userContentController)
         title = nil
         address = nil
+        loading = nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
