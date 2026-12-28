@@ -1,10 +1,13 @@
 import { useEffect } from "react";
 import { markAwayRead, type OnReport, tellPresent } from "./api";
-import { groupsOf, isDue, isOver, PART_NAMES } from "./away";
+import { isDue, shortened } from "./away";
+import { AgentFace, PeerFace } from "./Face";
 import { isInFront } from "./front";
 import type { Away } from "./generated/Away";
-import type { Question } from "./generated/Question";
+import type { AwayCard } from "./generated/AwayCard";
+import type { WorkCard } from "./generated/WorkCard";
 import { shortTime } from "./peers";
+import { ASKS } from "./questions";
 
 /** An open window alone does not mean that the user is there, so this waits for something that they do. */
 export function usePresence() {
@@ -24,49 +27,57 @@ export function usePresence() {
   }, []);
 }
 
-function Groups({ away, questions }: { away: Away; questions: Question[] }) {
-  return groupsOf(away).map(({ part, homes }) => (
-    <section key={part} data-part={part}>
-      <h3>{PART_NAMES[part]}</h3>
-      {homes.map(({ home, name, entries }) => (
-        <div key={home}>
-          <h4>{name}</h4>
-          <ul>
-            {entries.map((entry, index) => (
-              <li key={index} data-over={isOver(entry, questions)}>
-                <a href={entry.page}>{entry.text}</a>
-                {entry.more && <span className="muted">{entry.more}</span>}
-                {isOver(entry, questions) && <span className="muted">片付いた</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </section>
-  ));
+function Card({ card, work }: { card: AwayCard; work: WorkCard | undefined }) {
+  const { shown, rest } = shortened(card.troubles);
+  return (
+    <a href={`/projects/${card.home}`}>
+      {/* A work that has ended has no agent any more. */}
+      {work ? <AgentFace work={work} /> : <PeerFace isConcierge={false} />}
+      <span className="card">
+        <span className="name">
+          {card.name}
+          {card.is_owner_turn && <b data-tone="wait">あなたの番</b>}
+        </span>
+        {shown.map((trouble, index) => <span key={index} className="trouble">{trouble}</span>)}
+        {rest > 0 && <span className="trouble">ほかに、うまくいっていないこと {rest} 件</span>}
+        {card.changed && <strong>{card.changed}</strong>}
+        {card.next && <span className="next"><span className="muted">次</span> {card.next}</span>}
+        {card.done > 0 && <span className="muted">ほかに、済んだ PR {card.done} 件</span>}
+      </span>
+    </a>
+  );
 }
+
+const Cards = ({ away, works }: { away: Away; works: WorkCard[] }) => (
+  <ul>
+    {away.cards.map((card) => (
+      <li key={card.home}><Card card={card} work={works.find(({ id }) => id === card.home)} /></li>
+    ))}
+  </ul>
+);
 
 const rangeOf = ({ since, until }: Away, now: number) => `${shortTime(since, now)} から ${shortTime(until, now)} まで`;
 
-export function AwaySummary({ away, questions, now, onError }: { away: Away; questions: Question[]; now: number; onError: OnReport }) {
+export function AwaySummary({ away, works, waiting, now, onError }: { away: Away; works: WorkCard[]; waiting: number; now: number; onError: OnReport }) {
   return (
     <section className="away" aria-labelledby="away">
       <header>
         <h2 id="away">留守中のまとめ</h2>
+        {waiting > 0 && <a href={ASKS}>回答待ち {waiting} 件</a>}
         <span className="muted">{rangeOf(away, now)}</span>
         <button type="button" onClick={async () => onError(await markAwayRead(away.id))}>読んだ</button>
       </header>
-      <Groups away={away} questions={questions} />
+      <Cards away={away} works={works} />
     </section>
   );
 }
 
 /** The latest one stays, for what the user wants to look up again. */
-export function ReadAway({ away, questions, now }: { away: Away; questions: Question[]; now: number }) {
+export function ReadAway({ away, works, now }: { away: Away; works: WorkCard[]; now: number }) {
   return (
     <details className="away">
       <summary>前の留守中のまとめ <span className="muted">{rangeOf(away, now)}</span></summary>
-      <Groups away={away} questions={questions} />
+      <Cards away={away} works={works} />
     </details>
   );
 }

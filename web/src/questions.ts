@@ -5,6 +5,9 @@ import type { Question } from "./generated/Question";
 import type { Sending } from "./generated/Sending";
 import type { Service } from "./generated/Service";
 
+/** The address of the list of questions beside the page. */
+export const ASKS = "#asks";
+
 /** The service knows it by the same words, as `NONE_CHOSEN`. */
 export const NONE_CHOSEN = "どれも選ばない";
 

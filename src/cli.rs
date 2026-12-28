@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::agent::{self, SESSION_VARIABLE};
+use crate::away::News;
 use crate::classify::{message_link, plain};
 use crate::config::{self, Config, SlackSettings};
 use crate::delivery::{NewPull, Step, StepResult};
@@ -87,6 +88,9 @@ pub const USAGE: &str = "usage:
                                               --try changes only a copy, needs no new name on GitHub, and tells how many rows would change
   hanabotti project goal TEXT                 the project commands need [--work WORK] outside of an agent
   hanabotti project name < JSON               (name), also for a work without a project. A build has the name of its project
+  hanabotti project news < JSON               (changed, next, is_owner_turn: true if the user does what comes next, replaces: ID of the unread words that
+                                              this answers with), what the user reads after some time away, at most 60 characters each.
+                                              Also for a work without a project, but not in a build
   hanabotti project phase spec|build|dev|qa
   hanabotti project ticket KEY-1 [--remove]   the ticket belongs to the work, or no longer does. Linear keeps it as it is
   hanabotti task add < JSON                   (title, state: waiting|stopped|running|done, note, tickets: [\"DEMO-1\"], question: NUMBER if waiting, after: [TASK], paths: [\"src/api\"])
@@ -752,6 +756,7 @@ fn require(name: &str, text: &str) -> Result<()> {
 enum Change {
     Goal(String),
     Name,
+    News,
     Phase(Phase),
     Ticket(String),
     RemoveTicket(String),
@@ -788,12 +793,22 @@ struct NameInput {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewsInput {
+    changed: String,
+    next: String,
+    is_owner_turn: bool,
+    replaces: Option<i64>,
+}
+
 /// None when the arguments are no project command.
 fn parse_change(arguments: &[&str]) -> Result<Option<Change>> {
     let is_text = |text: &str| !text.trim().is_empty() && !text.starts_with("--");
     Ok(Some(match *arguments {
         ["project", "goal", text] if is_text(text) => Change::Goal(text.to_string()),
         ["project", "name"] => Change::Name,
+        ["project", "news"] => Change::News,
         ["project", "phase", phase] => Change::Phase(from_word(phase.to_string())?),
         ["project", "ticket", key] if is_ticket(key) => Change::Ticket(key.to_string()),
         ["project", "ticket", key, "--remove"] if is_ticket(key) => Change::RemoveTicket(key.to_string()),
@@ -1319,7 +1334,7 @@ fn own_work(ledger: &Ledger, pull: Option<&PullKey>) -> Result<i64> {
 }
 
 async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Result<Value> {
-    let for_any_work = matches!(change, Change::Name | Change::Watch { .. } | Change::Unwatch { .. });
+    let for_any_work = matches!(change, Change::Name | Change::News | Change::Watch { .. } | Change::Unwatch { .. });
     let is_known = ledger.board()?.iter().any(|card| {
         card.id == work && (for_any_work || matches!(card.about.kind, WorkKind::Project | WorkKind::Build))
     });
@@ -1351,6 +1366,13 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
                     json!({ "ok": true, "warning": format!("{} keeps the earlier name: {error:#}", terminal.name()) })
                 }
             });
+        }
+        Change::News => {
+            let NewsInput { changed, next, is_owner_turn, replaces } = read_input()?;
+            if let Some(unread) = ledger.tell_news(work, &News { changed, next, is_owner_turn }, replaces, now)? {
+                let todo = "Nothing is saved. The user has not read the earlier words. Put both together, keep what matters most to the user, and send that with \"replaces\": the id";
+                return Ok(json!({ "ok": false, "unread": unread, "todo": todo }));
+            }
         }
         Change::Phase(phase) => ledger.set_phase(records, phase)?,
         Change::Ticket(key) => ledger.link_ticket(records, &key)?,
@@ -1993,6 +2015,7 @@ mod tests {
         for text in [
             "work add Exports --project --goal Everyone --ticket DEMO-1 --ticket DEMO-2",
             "project phase build --work 3",
+            "project news",
             "project ticket DEMO-1",
             "project ticket DEMO-1 --remove",
             "task add",

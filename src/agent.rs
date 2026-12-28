@@ -186,6 +186,18 @@ fn teaching(program: &str) -> String {
     )
 }
 
+/// What the user reads after some time away. The agent of a build does not write it, because its project speaks for both.
+fn news(program: &str) -> String {
+    format!(
+        "オーナーから見て状況が変わったら、「{program} project news」に {{\"changed\": \"<何が変わったか>\", \"next\": \"<次のこと>\", \"is_owner_turn\": false}} を、ask と同じ渡し方で渡す。オーナーが離れて戻ったときに読む「留守中のまとめ」に、この仕事の 1 枚として出る。changed と next は、それぞれ 60 文字までの 1 文。次に進めることが無ければ next は空にする。ターンごとには書かない。
+     - オーナーにとって何が変わったかを書く。PR の題、チケットの番号、関数やファイルの名前で書かない。例: 「注文の一覧を、日付と金額で絞り込めるようになった」
+     - 会話でオーナーが決めたことを、そのまま繰り返さない。決まった結果、何ができるようになったかを書く。
+     - 確かめていないことを、できたように書かない。
+     - 次がオーナーの番なら is_owner_turn を true にし、next に、オーナーが何をするかを書く。例: 「試作を見て、進めてよいかを決める」
+     - 答えの ok が false なら、保存されていない。unread は、オーナーがまだ読んでいない前の文。前の文と新しいことを合わせ、オーナーにとって大事なほうを残して書き直し、\"replaces\": <unread の id> を付けてもう一度渡す。"
+    )
+}
+
 /// The guard sees where an agent goes itself, but not where a link leads.
 fn browsing() -> &'static str {
     "ブラウザで GitHub、Slack、Linear、hanabotti の画面を開かない。リンクを押して GitHub、Slack、Linear に移ったら、そこでは何も操作せず、タブを閉じる。Mac の画面を操作するツールでも、GitHub、Slack、Linear、hanabotti の画面を操作しない。
@@ -528,6 +540,7 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
 1. まず「{program} inbox」を実行し、返った出来事に対応する。次に、下の記録とチケット、リポジトリの文書とコードを読み、決まっていないことを洗い出す。できることが無くなったらターンを終える。次の出来事が来たら、hanabotti が起こす。sleep などで待たない。
 2. オーナーは、この案件の画面だけを見て状況を知る。変わるたびに記録を直す。題と説明は、経緯を知らない人が読んで分かる 1 文にする。文は JSON にして、引用符付きのヒアドキュメント（<<'EOF'）で標準入力に渡す。
    - 目標を変えられるのはオーナーだけ。変えたほうがよければ ask で聞く。段階が進んだら「{program} project phase spec|build|dev|qa」{more_tickets}。
+   - {news}
    - 案件の名前が決まりに合わなければ「{program} project name」に {{\"name\": \"\"}} を渡して直す。{NAMING}
    - 自分の作業は、あなたが自分で進めること（決める、調べる、確かめる、文書を直すなど）だけにする。実装に渡した作業は、渡した時点で done にし、note に「実装に渡した」と書く。実装の進み具合は写さない。画面には実装の作業が別に出るので、写しが古くなると、どちらが正しいか分からなくなる。
    - 自分の作業は「{program} task add」に {{\"title\": \"\", \"state\": \"running\", \"note\": \"<いまの状況>\"}} を渡して足し、「{program} task set 番号」に {{\"state\": \"\", \"note\": \"\"}} を渡して直す。state は waiting、stopped、running、done のどれか。waiting はオーナーの答えを待つ状態で、\"question\": <答え待ちの{waited}の番号> も渡す。{blockers} の blocks に書いた作業は、渡さなくても waiting になる。質問が片付くと、自動で stopped になる。ほかの人や別の作業を待つなら stopped にする。
@@ -572,6 +585,7 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
         browsing = browsing(),
         other_tools = other_tools(),
         teaching = teaching(program),
+        news = news(program),
         telling = telling(program),
         handover = handover(&work.about),
         other_matters = about_other_matters(program),
@@ -627,6 +641,7 @@ fn brief_for_concierge(questions: &[Question], program: &str, services: Services
    - PR がもうあるなら「{program} work add '<名前>' --pull OWNER/NAME#番号{ticket}」。範囲は PR の作成までになる。どちらも、その先に進めるかは、オーナーがアプリで決めると伝える。
    - {NAMING}
    - {searching}
+   - {news}
    - 数回の確認で答えられる質問には、仕事を作らずに自分で答える。チケットの仕事を始める前に status を見て、同じチケットの仕事があれば、新しく作らずにオーナーに伝える。
    - エージェントがもういる仕事への頼みなら、新しい仕事を作らず、tell --to でその仕事のエージェントに伝える。オーナーの元の言葉を user_request に入れる。案件の仕様に関わる頼みは、実装ではなく案件に送る。届いた event、reply、post を渡すときは、tell ではなく pass を使う。
    - 続けて「{program} spawn <仕事の番号> --cwd <作業するフォルダ>」でエージェントを起動する。フォルダが分からなければオーナーに聞く。エージェントがもういる仕事には使わない。{tickets}
@@ -644,6 +659,7 @@ fn brief_for_concierge(questions: &[Question], program: &str, services: Services
 - GitHub の PR は、マージもレビューの提出もしない。{only_drafts}拒否されたら別の方法を探さず、必要な操作を ask で聞く。
 - {other_tools}{history}",
         asking = asking(program, false),
+        news = news(program),
         searching = searching(program),
         writing = step_lines(&[&drafting(program, services), &posting(program)]),
         only_drafts = services.only_drafts(),
@@ -849,7 +865,7 @@ fn brief_for_pulls(
    - {reporting}
    - 不具合があれば --failed を付けて記録し、新しい PR で直す。その PR は「{program} pr add OWNER/NAME#新しい番号 --like OWNER/NAME#番号」で足す。直した PR が反映されるまで、元の PR は pr later で待つ。
 9. {writing}
-   - {teaching}
+   - {teaching}{news}
 {building}{adopting}
 {telling}
 
@@ -863,6 +879,7 @@ fn brief_for_pulls(
 - 別のセッションに作業を任せない。オーナーの依頼を tell で取り次ぐのはよい。{subagents}
 - CI の失敗を直す範囲は、その原因に限る。原因が PR の変更と関係ない、または判断が要るときは、ask で聞く。{handover}{history}",
         teaching = teaching(program),
+        news = if work.about.kind == WorkKind::Build { String::new() } else { format!("\n   - {}", news(program)) },
         telling = telling(program),
         adopting = if project.is_some() { String::new() } else { adopting(program) },
         building = if is_build { building(program, project.map(|project| project.id), work.about.has_worktree, services) } else { String::new() },
@@ -1981,6 +1998,15 @@ mod tests {
         "\"tickets\": [",
     ];
     const SLACK_PROCEDURES: [&str; 3] = ["watch add", "thread set", "Slack のチャンネルの ID"];
+
+    #[test]
+    fn every_agent_but_that_of_a_build_writes_for_the_time_away() {
+        let rules = |kind, project| rules_for(&blank(2, kind, project), "/x/hanabotti", ALL, |_| {});
+        for kind in [WorkKind::Project, WorkKind::Single, WorkKind::Concierge] {
+            assert!(rules(kind, None).contains(&news("/x/hanabotti")), "{kind:?}");
+        }
+        assert!(!rules(WorkKind::Build, Some(1)).contains("project news"));
+    }
 
     #[test]
     fn briefs_without_slack_and_linear_use_only_github() {

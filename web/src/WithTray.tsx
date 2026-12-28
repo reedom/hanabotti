@@ -12,7 +12,7 @@ import { PARTS, useSteadyPlace } from "./keptPlace";
 import { NothingHere } from "./NothingHere";
 import { homeOf } from "./lessons";
 import { useSearch } from "./ProjectMenu";
-import { askedWith, cardsOf, comesFirst } from "./questions";
+import { ASKS, askedWith, cardsOf, comesFirst } from "./questions";
 import { QuestionList, useShown } from "./QuestionList";
 import { talkIn } from "./topics";
 import { hasDraft, keyAction, MIN_WIDTH, type Side, trayFrom, type TrayState, widened } from "./tray";
@@ -79,14 +79,15 @@ export function WithTray({
     setTray((tray) => ({ ...tray, isOpen: false }));
     sides.current?.querySelector<HTMLElement>(`[data-side="${side}"]`)?.focus();
   };
-  // A notice of replies leads to their thread, and a search to what it found in one.
+  // A notice of replies leads to their thread, a search to what it found in one, and a summary to the questions.
   useEffect(() => {
     const follow = () => {
       const talk = talkIn(location.hash);
-      if (talk === null) return;
-      setWanted(talk);
+      if (talk === null && location.hash !== ASKS) return;
       // While it stays, the same link does nothing the next time, and every reload opens the conversation again.
       history.replaceState(history.state, "", location.pathname + location.search);
+      if (talk === null) return show("asks");
+      setWanted(talk);
       setIsAll(false);
       show("talk");
     };
