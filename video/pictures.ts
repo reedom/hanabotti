@@ -102,7 +102,7 @@ const PICTURES: Record<string, Script> = {
       await panel.locator('[data-author="agent"]').last().waitFor({ timeout: PATIENCE });
       for (const code of await panel.locator("details[open] > summary").all()) await code.click();
       await sleep(600);
-      await take(page, "ask", await around([inside.getByRole("button", { name: "いま" }), inside.locator(".list"), panel], 14));
+      await take(page, "ask", await around([inside.getByRole("button", { name: "いま" }), inside.locator(".list"), panel], 0));
     },
   },
   reach: {

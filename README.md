@@ -46,11 +46,11 @@ https://github.com/reedom/hanabotti を clone して、docs/guide/install.md を
 
 エージェントが作った図の一部を囲むか、文を選んで、「これなに？」と書くだけです。返事は、その場に出ます。
 
-<img src="docs/images/ask.png" width="488" alt="図の中のページを移るボタンを囲んで「これなに？」と聞き、エージェントの返事がすぐ下に出ている">
+<img src="docs/images/ask.png" width="460" alt="図の中のページを移るボタンを囲んで「これなに？」と聞き、エージェントの返事がすぐ下に出ている">
 
 ### <img src="docs/images/face-busy.svg" width="28" alt=""> どこまで任せるかを、段階で選べる
 
-PR の作成、マージ、dev 確認、QA 確認のうち、選んだ所までは聞かずに進み、そこで止まります。**範囲にマージが入っている PR は、CI やレビューなどの条件がそろうと、自動でマージされます。** 自分で PR を登録したときは、初めは QA 確認までです（[条件と変え方](docs/guide/manual.md#pr-を任せる)）。
+PR の作成、マージ、dev 確認、QA 確認のうち、選んだ所までは聞かずに進み、そこで止まります。**自分で登録した PR は、初めは QA 確認までなので、CI やレビューなどの[条件](docs/guide/manual.md#pr-を任せる)がそろうと自動でマージされます。**
 
 <img src="docs/images/reach.png" width="633" alt="PR の行。「自動で進む範囲」に PR 作成まで、マージまで、dev 確認まで、QA 確認までが並び、QA 確認までが選ばれている">
 

@@ -21,6 +21,8 @@ hanabotti は、この Mac の中で動くサービスと、その画面を開�
 
 いちばん短いのは、GitHub だけで使う入れ方。[要る道具](#要る道具)と[入れる](#入れる)の 2 つで終わる。Slack と Linear は、後からでも足せる。
 
+この文書では、hanabotti を使い、許可を出し、最後に決める人を「オーナー」、仕事を受け持つ AI（端末のタブで動く Claude Code）を「エージェント」と呼ぶ。
+
 ## AI に入れてもらう
 
 Claude Code に、次の文を貼る。
@@ -143,7 +145,7 @@ grep -o 'hanabotti hook' ~/.claude/settings.json | wc -l
 
 `9` なら、もう足してある。`0` なら足す。ほかの数なら、足りないものだけを足す。
 
-1. ファイルがあれば、写しを取る（`cp ~/.claude/settings.json ~/.claude/settings.json.before-hanabotti`）。無ければ、`{}` だけのファイルを作る。
+1. ファイルがあれば、写しを取る（`cp ~/.claude/settings.json ~/.claude/settings.json.before-hanabotti`）。無ければ、`{}` だけのファイルを作ってから、写しを取る。
 2. ファイルの一番外側に `hooks` が無ければ、`claude-hooks.json` の中身を値にして `"hooks": { … }` を足す。
 3. `hooks` があれば、`Stop` のような項目ごとに足す。同じ名前の項目がもうあれば、その配列の最後に足す。項目ごと置き換えると、いまの hook が消える。
 
@@ -157,13 +159,25 @@ python3 -m json.tool ~/.claude/settings.json > /dev/null && grep -o 'hanabotti h
 
 `9` と出る。
 
-いまの hook が残っていることは、写しと比べて確かめる。変わった行だけが出るので、`<` で始まる行が、`,` が付いただけのものか、無いことを見る。
+次に、足した hook のほかは何も変わっていないことを、写しと比べて確かめる。設定の中身は出さない。
 
 ```sh
-diff ~/.claude/settings.json.before-hanabotti ~/.claude/settings.json
+python3 - <<'CHECK'
+import json, os
+def others(path):
+    settings = json.load(open(os.path.expanduser(path)))
+    hooks = settings.pop("hooks", {})
+    kept = {}
+    for name, groups in hooks.items():
+        rest = [group for group in groups if "hanabotti hook" not in json.dumps(group)]
+        if rest: kept[name] = rest
+    return settings, kept
+now = "~/.claude/settings.json"
+print("同じ" if others(now + ".before-hanabotti") == others(now) else "違う")
+CHECK
 ```
 
-写しにも同じ秘密が入っているので、確かめたら消す。
+`同じ` と出る。`違う` なら、写しから戻してやり直す。写しにも秘密が入っているので、確かめたら消す。
 
 ### 8. 使い始める
 
@@ -176,9 +190,9 @@ GitHub だけで使うなら、ここまでで終わり。連絡がどう届く�
 ## Slack を使う
 
 1. **人がする**: Slack アプリを作り、ワークスペースに入れる。
-   1. <https://api.slack.com/apps> で「Create New App」から「From a manifest」を選び、ワークスペースを選んで、`packaging/slack-manifest.json` の中身を貼る。
-   2. 「Basic Information」の「App-Level Tokens」で、`connections:write` の付いたトークンを作る。`xapp-` で始まる。
-   3. 「Install App」でワークスペースに入れる。「User OAuth Token」が出る。`xoxp-` で始まる。ワークスペースによっては、管理者の承認が要る。
+   1. <https://api.slack.com/apps> で「Create New App」を押し、manifest から作る方法を選んで、`packaging/slack-manifest.json` の中身を貼る。
+   2. 「Basic Information」の「App-Level Tokens」で、権限に `connections:write` を選んでトークンを作る。`xapp-` で始まる。
+   3. アプリをワークスペースにインストールする。ユーザーのトークンが「OAuth & Permissions」に出る。`xoxp-` で始まる。ワークスペースによっては、管理者の承認が要る。
 2. **人がする**: トークンを、自分のターミナルで Keychain に登録する。値を AI との会話に貼らない。命令はクリップボードの中身を登録するので、**先に命令をターミナルに貼り、次にトークンをコピーしてから、Enter を押す。** 1 つずつ行う。
 
    `xapp-` のトークン:
@@ -200,7 +214,7 @@ GitHub だけで使うなら、ここまでで終わり。連絡がどう届く�
    security find-generic-password -s hanabotti-user-token -w | cut -c1-5
    ```
 
-3. [設定ファイル](#設定ファイル)に `self_user_id` と `workspace_url` を書く。自分の ID は、Slack の自分のプロフィールの「その他」のメニューにある「メンバー ID をコピー」で分かる。
+3. [設定ファイル](#設定ファイル)に `self_user_id` と `workspace_url` を書く。自分の ID は `U` で始まるメンバー ID で、Slack の自分のプロフィールからコピーできる。
 4. サービスを[再起動](#停止と再起動)する。連絡の一覧（<http://127.0.0.1:47822/inbox>）の上に「Slack 接続中」と出る。「Slack に接続できていない（認可が失効）」と出たら、2 からやり直す。
 
 ## Linear を使う
@@ -211,7 +225,7 @@ GitHub だけで使うなら、ここまでで終わり。連絡がどう届く�
    security add-generic-password -U -a "$USER" -s hanabotti-linear-key -w "$(pbpaste)"
    ```
 
-   先頭の 8 文字だけを出して確かめる。`lin_api_` と出る。これも**人がする**。
+   先頭の 8 文字だけを出して、Linear でコピーしたキーの先頭と同じかを見る。これも**人がする**。
 
    ```sh
    security find-generic-password -s hanabotti-linear-key -w | cut -c1-8
@@ -443,10 +457,16 @@ packaging/install.sh
 launchctl kickstart -k gui/$(id -u)/com.reedom.hanabotti
 ```
 
-止めるときは次の命令。もう一度動かすときは `packaging/install.sh` を実行する。
+止める命令。
 
 ```sh
 launchctl bootout gui/$(id -u)/com.reedom.hanabotti
+```
+
+止めたものを、もう一度動かす命令。
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.reedom.hanabotti.plist
 ```
 
 トークンを登録し直したら再起動する。
