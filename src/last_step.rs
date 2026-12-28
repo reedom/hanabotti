@@ -157,15 +157,47 @@ impl Ledger {
             return Ok(Err(Refused::Invalid("認めてある、開いている PR だけを元に戻せます")));
         };
         save_allowed(&transaction, pull, None)?;
-        let (paths, beyond) = match end.reason {
-            Some(LastReason::Outside { paths, beyond, .. }) => (paths, beyond),
-            _ => (paths, end.last),
+        let outside = |paths, beyond| LastReason::Outside { paths, added: vec![], beyond };
+        let reason = match end.reason {
+            Some(LastReason::Outside { paths, beyond, .. }) => outside(paths, beyond),
+            None | Some(LastReason::Settings) => outside(paths, end.last),
+            // Nobody knows its files now, so there is nothing that the user could allow again.
+            Some(unknown) => unknown,
         };
-        save(&transaction, pull, &LastStep::at_the_pull(LastReason::Outside { paths, added: vec![], beyond }))?;
+        save(&transaction, pull, &LastStep::at_the_pull(reason))?;
         if let Err(refused) = reach::change(&transaction, pull, Step::Pull, ReachBy::User, now)? {
             return Ok(Err(refused));
         }
         transaction.commit()?;
         Ok(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delivery::NewPull;
+
+    #[test]
+    fn taking_it_back_offers_nothing_while_the_files_are_unknown() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut ledger = Ledger::open(&directory.path().join("test.db")).unwrap();
+        let pull = PullKey { repo: "acme/app".into(), number: 1 };
+        ledger.register("Label", &[NewPull::new(pull.clone(), None)], 1).unwrap();
+        let paths = vec!["deploy/a.yaml".to_string()];
+        let outside = LastReason::Outside { paths: paths.clone(), added: vec![], beyond: Step::Merge };
+        let last_reason = |ledger: &Ledger| ledger.board().unwrap().remove(0).pulls.remove(0).last_reason;
+        ledger.set_last(&pull, &LastStep::at_the_pull(outside.clone())).unwrap();
+        ledger.allow_outside(&pull, &paths, 2).unwrap().unwrap();
+        assert_eq!(last_reason(&ledger), Some(LastReason::Settings));
+        ledger.forbid_outside(&pull, 3).unwrap().unwrap();
+        assert_eq!(last_reason(&ledger), Some(outside));
+
+        ledger.allow_outside(&pull, &paths, 4).unwrap().unwrap();
+        ledger.set_last(&pull, &LastStep::at_the_pull(LastReason::Unread)).unwrap();
+        ledger.forbid_outside(&pull, 5).unwrap().unwrap();
+        assert_eq!(last_reason(&ledger), Some(LastReason::Unread));
+        assert!(ledger.allowed_paths(&pull).unwrap().is_empty());
+        assert!(ledger.allow_outside(&pull, &paths, 6).unwrap().is_err());
     }
 }

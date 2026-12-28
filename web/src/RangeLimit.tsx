@@ -75,7 +75,7 @@ export function RangeLimit({ pull, name, onError }: { pull: PullCard; /** Where 
       {isAllowed(pull) && (
         <>
           <p>
-            {name && `${name}: `}自動でマージしてよいフォルダの外を変えているが、この PR だけ進められるようにしてある{" "}
+            {name && `${name}: `}フォルダの外の次のファイルは、この PR だけ自動でマージしてよいことにしてある{" "}
             {isInApp() && <button type="button" className="plain" aria-label="進められるようにしたのを元に戻す" onClick={takeBack}>元に戻す</button>}
           </p>
           <Files name="進められるようにしたファイル" paths={pull.allowed_paths} shown={SHOWN} />
