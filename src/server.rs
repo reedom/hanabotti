@@ -29,6 +29,7 @@ use crate::delivery::{Finish, Left, Step};
 use crate::documents::{self, MAX_BYTES, Media};
 use crate::failures;
 use crate::ledger::{Ledger, PullKey, WorkCard};
+use crate::limit_waits::Waiting;
 use crate::limits::Limit;
 use crate::linear::LinearState;
 use crate::moving::Lookout;
@@ -1081,7 +1082,8 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
     }
     let mut ledger = state.ledger.lock().expect("no panics while locked");
     for limit in ledger.high_limits(now)? {
-        if send(limit_body(&limit)) {
+        // The notice about the agents that wait for its end says more.
+        if ledger.is_waited_for(limit.resets_at)? || send(limit_body(&limit)) {
             ledger.mark_limit_notified(&limit)?;
         }
     }
@@ -1133,8 +1135,16 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
             ledger.mark_trust_notified(work)?;
         }
     }
+    for waiting in ledger.limit_waits_to_tell(now)? {
+        if send(limit_waits_body(&waiting)) {
+            for (work, _) in &waiting.works {
+                ledger.mark_limit_wait_notified(*work)?;
+            }
+        }
+    }
     for (work, name, error) in ledger.silent_works()? {
         let trouble = ledger.workspace_trouble(work)?;
+        let explanation = ledger.limit_trouble(work, now)?.unwrap_or_else(|| failures::explanation(error.as_deref()));
         let what = if trouble.is_some() {
             "エージェントを起動できない"
         } else if error.is_some() {
@@ -1144,7 +1154,7 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
         };
         let notice = NoticeBody {
             title: format!("{what} {name}"),
-            body: trouble.unwrap_or_else(|| failures::explanation(error.as_deref()).to_string()),
+            body: trouble.unwrap_or_else(|| explanation.to_string()),
             item_key: Some(format!("work:{work}")),
             ..NoticeBody::default()
         };
@@ -1185,6 +1195,28 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
         }
     }
     Ok(())
+}
+
+/// Reports why nothing moves, and asks for nothing.
+fn limit_waits_body(waiting: &Waiting) -> NoticeBody {
+    let goes_on = format!("{} に自動で続けます", waiting.goes_on);
+    if let [(work, name)] = waiting.works.as_slice() {
+        return NoticeBody {
+            title: format!("Claude の上限で待っている {name}"),
+            body: goes_on,
+            item_key: Some(format!("work:{work}")),
+            ..NoticeBody::default()
+        };
+    }
+    let names: Vec<&str> = waiting.works.iter().map(|(_, name)| name.as_str()).collect();
+    NoticeBody {
+        title: format!("Claude の上限で待っているエージェント {} 体", names.len()),
+        body: format!("{goes_on}: {}", names.join("、")),
+        // An app that knows no `page` opens the list for every key of a work.
+        item_key: Some("work:limits".to_string()),
+        page: Some("/".to_string()),
+        ..NoticeBody::default()
+    }
 }
 
 /// Reports what is done, and asks for nothing.
@@ -2297,9 +2329,9 @@ mod tests {
         let fixture = Fixture::new().await;
         add_work(&fixture, "block:1");
         for (error, part) in
-            [("rate_limit", "上限"), ("authentication_failed", "ログイン"), ("<b>new", "続けても直らない")]
+            [("billing_error", "支払い"), ("authentication_failed", "ログイン"), ("<b>new", "続けても直らない")]
         {
-            let hear = |input: Value| fixture.state.ledger.lock().unwrap().hear_of_turn(1, &input).unwrap();
+            let hear = |input: Value| fixture.state.ledger.lock().unwrap().hear_of_turn(1, &input, 1).unwrap();
             hear(json!({ "hook_event_name": "StopFailure", "error": error }));
             let [notice] = &notices(&fixture, 1)[..] else { panic!("one notice") };
             assert!(notice.title.starts_with("エージェントがエラーで止まった"), "{}", notice.title);
@@ -2307,6 +2339,73 @@ mod tests {
             hear(json!({ "hook_event_name": "UserPromptSubmit" }));
             hear(json!({ "hook_event_name": "PostToolUse" }));
         }
+    }
+
+    /// Stops the agents with these numbers at a window that ends in an hour.
+    fn stop_at_limit(fixture: &Fixture, sessions: &[i64], now: i64) {
+        let mut ledger = fixture.state.ledger.lock().unwrap();
+        for &session in sessions {
+            crate::limit_waits::hear(&ledger.connection, session, Some(now + 3_600_000)).unwrap();
+            let input = json!({ "hook_event_name": "StopFailure", "error": "rate_limit" });
+            ledger.hear_of_turn(session, &input, now).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn agents_that_wait_for_a_limit_notify_once_and_together() {
+        let now = now_ms();
+        let fixture = Fixture::new().await;
+        add_work(&fixture, "block:1");
+        stop_at_limit(&fixture, &[1], now);
+        assert_eq!(notices(&fixture, now + 1_000), [], "others may stop as well");
+        let [notice] = &notices(&fixture, now + 60_000)[..] else { panic!("one notice") };
+        assert_eq!(notice.title, "Claude の上限で待っている Label");
+        assert!(notice.body.ends_with(" に自動で続けます") && notice.body.contains(':'), "{}", notice.body);
+        assert_eq!(notice.item_key.as_deref(), Some("work:1"));
+        assert_eq!(notices(&fixture, now + 120_000), []);
+        let limit = &fixture.list("/api/board").await["works"][0]["session"]["limit"];
+        assert_eq!(limit, &json!({ "goes_on_at": now + 3_900_000, "is_cancelled": false }));
+
+        let fixture = Fixture::new().await;
+        for name in ["Exports", "Quotes"] {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let work = ledger.add_work(name, 1).unwrap();
+            ledger.add_session(work, std::path::Path::new("/tmp"), 1).unwrap();
+        }
+        stop_at_limit(&fixture, &[1, 2], now);
+        // The window itself is known to be used up, which the same notice tells.
+        fixture
+            .state
+            .ledger
+            .lock()
+            .unwrap()
+            .connection
+            .execute(
+                "INSERT INTO limits (name, used, resets_at, at) VALUES ('five_hour', 100, ?1, ?2)",
+                [now + 3_600_000, now],
+            )
+            .unwrap();
+        let [notice] = &notices(&fixture, now + 60_000)[..] else { panic!("one notice") };
+        assert_eq!(notice.title, "Claude の上限で待っているエージェント 2 体");
+        assert!(notice.body.ends_with(" に自動で続けます: Exports、Quotes"), "{}", notice.body);
+        assert_eq!(notice.page.as_deref(), Some("/"));
+        assert_eq!(notices(&fixture, now + 120_000), []);
+    }
+
+    #[tokio::test]
+    async fn limit_without_a_time_asks_the_user_to_write() {
+        let fixture = Fixture::new().await;
+        add_work(&fixture, "block:1");
+        {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let input = json!({ "hook_event_name": "StopFailure", "error": "rate_limit" });
+            ledger.hear_of_turn(1, &input, 1).unwrap();
+            ledger.mark_unresponsive(1).unwrap();
+        }
+        let [notice] = &notices(&fixture, 100_000)[..] else { panic!("one notice") };
+        assert_eq!(notice.title, "エージェントがエラーで止まった Label");
+        assert!(notice.body.contains("続けるように書いてください"), "{}", notice.body);
+        assert_eq!(notices(&fixture, 200_000), []);
     }
 
     #[tokio::test]

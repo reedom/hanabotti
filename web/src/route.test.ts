@@ -18,7 +18,7 @@ const pull = (number: number, more: Partial<PullCard> = {}): PullCard => ({
 const passed = [{ name: "test", state: "passed" as const, url: "" }];
 const over: Partial<PullCard> = { state: "merged", checks: passed, done: "qa", left: [] };
 
-const session = (more: Partial<SessionCard> = {}): SessionCard => ({ block: "b", is_unresponsive: false, workspace: null, start_trouble: null, trust_folder: null, is_idle: true, subagents: [], version: null, restart: null, ...more });
+const session = (more: Partial<SessionCard> = {}): SessionCard => ({ block: "b", is_unresponsive: false, limit: null, workspace: null, start_trouble: null, trust_folder: null, is_idle: true, subagents: [], version: null, restart: null, ...more });
 
 const build = (tasks: Task[], pulls: PullCard[] = [], more: Partial<WorkCard> = {}, id = 2, project: number | null = 1) =>
   ({ id, name: `仕事${id}`, session: session(), pulls, about: { kind: "build", project, reach: "qa", tasks, tickets: [], ticket_copies: [] }, ...more }) as unknown as WorkCard;
@@ -141,6 +141,7 @@ describe("routeOf", () => {
     expect(boss([pull(1, { is_conflicting: true })])).toEqual({ state: "idle", at: null });
     expect(boss([pull(1)], { is_idle: false })).toEqual({ state: "busy", at: null });
     expect(boss([pull(1)], { is_unresponsive: true })).toEqual({ state: "silent", at: null });
+    expect(boss([pull(1)], { limit: { goes_on_at: 1, is_cancelled: false } })).toEqual({ state: "idle", at: null });
     expect(boss([pull(1)], { is_idle: false, trust_folder: "/w/app" })).toEqual({ state: "asking", at: null });
   });
 

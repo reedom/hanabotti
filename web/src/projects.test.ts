@@ -182,13 +182,17 @@ test.each([
 });
 
 describe("指示の宛先", () => {
-  const work = (id: number, kind: string, session: WorkCard["session"] = { block: null, is_unresponsive: false, workspace: null, start_trouble: null, trust_folder: null, is_idle: false, subagents: null, version: null, restart: null }) =>
+  const work = (id: number, kind: string, session: WorkCard["session"] = { block: null, is_unresponsive: false, limit: null, workspace: null, start_trouble: null, trust_folder: null, is_idle: false, subagents: null, version: null, restart: null }) =>
     ({ id, name: `work ${id}`, about: { kind, project: null }, session, pulls: [] }) as unknown as WorkCard;
   test("読まれる前と後を分け、反応が無ければ添える", () => {
     const told = (is_read: boolean) => ({ is_read }) as Told;
-    const silent = work(1, "project", { block: null, is_unresponsive: true, workspace: null, start_trouble: null, trust_folder: null, is_idle: false, subagents: null, version: null, restart: null });
+    const silent = work(1, "project", { block: null, is_unresponsive: true, limit: null, workspace: null, start_trouble: null, trust_folder: null, is_idle: false, subagents: null, version: null, restart: null });
     expect(readState(told(false), work(1, "project"))).toBe("まだ読まれていない");
     expect(readState(told(false), silent)).toContain("反応していない");
+    const limited = work(1, "project", { ...silent.session!, limit: { goes_on_at: null, is_cancelled: false } });
+    expect(readState(told(false), limited)).toBe("まだ読まれていない（エージェントが Claude の上限で止まっている）");
+    const waiting = work(1, "project", { ...silent.session!, is_unresponsive: false, limit: { goes_on_at: 1, is_cancelled: false } });
+    expect(readState(told(false), waiting)).toBe("まだ読まれていない（Claude の上限が戻ると読む）");
     expect(readState(told(true), silent)).toBe("エージェントが読んだ");
   });
 });

@@ -17,10 +17,12 @@ use crate::chosen::Chosen;
 use crate::claude::{self, Installed, Surroundings, is_running};
 use crate::config;
 use crate::delivery::Step;
+use crate::failures::WENT_ON;
 use crate::guard::{self, Agent, Role};
 use crate::hold;
 use crate::hook;
 use crate::ledger::{Group, Ledger, Session, Waiting, WorkCard};
+use crate::limit_waits;
 use crate::limits;
 use crate::linear::{self, LinearError};
 use crate::outbox::SendState;
@@ -117,6 +119,7 @@ fn hooks(program: &str) -> Value {
             "PostToolUse": [{ "hooks": [settle_later] }],
             "PostToolUseFailure": [{ "hooks": [settle_later] }],
             "Interrupt": [{ "hooks": [hook("settle")] }],
+            "Notification": [{ "matcher": WENT_ON, "hooks": [hook("went-on")] }],
             "SessionStart": [{ "hooks": [hook("start")] }],
             "SessionEnd": [{ "hooks": [hook("settle")] }],
             "Stop": [{ "hooks": [wait] }],
@@ -1384,7 +1387,13 @@ async fn start<T: Terminal>(
 
 /// Reaches the agents that have news and do not wait for it, for example because the user pressed Escape.
 pub async fn tend<T: Terminal>(terminal: &T, ledger: &Mutex<Ledger>, now: i64) -> Result<()> {
-    if ledger.lock().expect("no panics while locked").is_stopped() {
+    let is_stopped = {
+        let mut ledger = ledger.lock().expect("no panics while locked");
+        // Also while everything is stopped, or the agents would wait once more afterwards.
+        ledger.note_limits(now)?;
+        ledger.is_stopped()
+    };
+    if is_stopped {
         return note_still_agents(terminal, ledger).await;
     }
     let sessions = {
@@ -1442,11 +1451,17 @@ async fn tend_one<T: Terminal>(terminal: &T, ledger: &Mutex<Ledger>, session: &S
     if is_prompting(terminal, ledger, session, now).await? {
         return Ok(());
     }
+    let limit_over_at = match limit_waits::look(terminal, ledger, session, now, presence).await? {
+        limit_waits::Look::Kept => return Ok(()),
+        limit_waits::Look::Free => None,
+        limit_waits::Look::Due(since) => Some(since),
+    };
     let unread = lock().unread(session.id)?;
     let has_task = lock().has_task(session.work)?;
     let is_unfinished = lock().is_unfinished(session.work)?;
     if unread.is_none() && !has_task && !is_unfinished && !lock().is_cut_by_error(session.id)? {
-        return Ok(());
+        // Only the user knows what it was doing.
+        return if limit_over_at.is_some() { lock().mark_unresponsive(session.id) } else { Ok(()) };
     }
     if session.heartbeat_at.is_some_and(|heartbeat_at| now - heartbeat_at <= HEARTBEAT_LIMIT_MS) {
         return Ok(());
@@ -1461,6 +1476,9 @@ async fn tend_one<T: Terminal>(terminal: &T, ledger: &Mutex<Ledger>, session: &S
         (Some(block), Presence::Open) => block,
         _ => {
             let needs_agent = has_task || is_unfinished || unread.is_some_and(|unread| unread.needs_agent);
+            if !needs_agent {
+                lock().leave_limit(session.id)?;
+            }
             if !needs_agent || now - session.started_at < RESTART_INTERVAL_MS {
                 return Ok(());
             }
@@ -1482,9 +1500,20 @@ async fn tend_one<T: Terminal>(terminal: &T, ledger: &Mutex<Ledger>, session: &S
     if unread.is_none() && lock().is_fresh(session.id)? {
         return Ok(());
     }
-    match (terminal.screen(block).await?, unread) {
-        (Screen::Ready, unread) => {
-            let has_failed = lock().count_go_on(session.id)?;
+    let mut screen = terminal.screen(block).await?;
+    if screen == Screen::Other
+        && limit_over_at.is_some()
+        && limit_waits::close_menu(terminal, ledger, session.id, block).await?
+    {
+        screen = Screen::Ready;
+    }
+    let blocked_since = limit_over_at.or(unread.map(|unread| unread.oldest_at));
+    match (screen, blocked_since) {
+        (Screen::Ready, _) => {
+            let has_failed = match limit_over_at {
+                Some(_) => lock().count_limit_go_on(session.id)?,
+                None => lock().count_go_on(session.id)?,
+            };
             let is_told = unread.is_some() && lock().count_wake(session.id)?;
             if has_failed || is_told {
                 let news = format!("未読があります。「{} inbox」で読んでください。", program()?);
@@ -1502,9 +1531,7 @@ async fn tend_one<T: Terminal>(terminal: &T, ledger: &Mutex<Ledger>, session: &S
             // Nothing tells whether the user pressed Escape, so the user decides how to go on.
             lock().mark_unresponsive(session.id)
         }
-        (Screen::Other, Some(unread))
-            if now - unread.oldest_at.max(lock().resumed_at()?.unwrap_or(0)) >= BLOCKED_LIMIT_MS =>
-        {
+        (Screen::Other, Some(since)) if now - since.max(lock().resumed_at()?.unwrap_or(0)) >= BLOCKED_LIMIT_MS => {
             lock().mark_unresponsive(session.id)
         }
         // A busy one gets the news when its next turn starts.
@@ -1777,7 +1804,8 @@ async fn tell_new_rules(ledger: &Ledger, session: i64) -> Result<Option<Value>> 
 /// Runs one hook. The messages hold no text from outside, because the session takes them as instructions.
 pub async fn run(command: &str) -> Result<ExitCode> {
     if command == "status" {
-        limits::show_status(&config::database_path()?)?;
+        // Another Claude Code of the user has no session, and its limits are the same.
+        limits::show_status(&config::database_path()?, current_session().ok().flatten())?;
         return Ok(ExitCode::SUCCESS);
     }
     if command == "guard" && place::trial().is_some() && !matches!(current_session(), Ok(Some(_))) {
@@ -1818,7 +1846,7 @@ pub async fn run(command: &str) -> Result<ExitCode> {
         // Unreadable input says nothing about the background, so the news stays unfinished.
         let input: Value = serde_json::from_reader(std::io::stdin().lock()).unwrap_or_default();
         note_subagents(&mut ledger, session, &input);
-        ledger.hear_of_turn(session, &input)?;
+        ledger.hear_of_turn(session, &input, now_ms())?;
         let is_over = is_turn_over(&input, &program()?);
         // What it read before the stop cut it off comes again when everything goes on.
         if !ledger.is_cut(session)? {
@@ -1840,7 +1868,7 @@ pub async fn run(command: &str) -> Result<ExitCode> {
             ledger.stop_waiting(session)?;
             ledger.note_turn(session)?;
             let input: Value = serde_json::from_reader(std::io::stdin().lock()).unwrap_or_default();
-            ledger.hear_of_turn(session, &input)?;
+            ledger.hear_of_turn(session, &input, now_ms())?;
             note_claude(&mut ledger, session, &input, false);
             Ok(ExitCode::SUCCESS)
         }
@@ -1849,7 +1877,12 @@ pub async fn run(command: &str) -> Result<ExitCode> {
             if input["agent_id"].is_null() {
                 ledger.close_held(session, Settled::Main, now_ms())?;
             }
-            ledger.hear_of_turn(session, &input)?;
+            ledger.hear_of_turn(session, &input, now_ms())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "went-on" => {
+            let input: Value = serde_json::from_reader(std::io::stdin().lock())?;
+            ledger.hear_of_turn(session, &input, now_ms())?;
             Ok(ExitCode::SUCCESS)
         }
         "start" => {
@@ -1866,7 +1899,7 @@ pub async fn run(command: &str) -> Result<ExitCode> {
         "settle" => {
             let input: Value = serde_json::from_reader(std::io::stdin().lock())?;
             note_subagents(&mut ledger, session, &input);
-            ledger.hear_of_turn(session, &input)?;
+            ledger.hear_of_turn(session, &input, now_ms())?;
             hold::settle(&mut ledger, session, &input, now_ms())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -1961,7 +1994,7 @@ fn denial(reason: &str) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     const ALL: ServicesInUse = ServicesInUse { slack: true, linear: true, is_trial: false };
     const GITHUB_ONLY: ServicesInUse = ServicesInUse { slack: false, linear: false, is_trial: false };
     const SLACK_ONLY: ServicesInUse = ServicesInUse { slack: true, linear: false, is_trial: false };
@@ -2166,11 +2199,11 @@ mod tests {
         super::wait(ledger, session, limit, || 1_000_000 + started.elapsed().as_millis() as i64).await
     }
 
-    fn hear(ledger: &Mutex<Ledger>, session: i64, input: Value) {
-        ledger.lock().unwrap().hear_of_turn(session, &input).unwrap();
+    pub(crate) fn hear(ledger: &Mutex<Ledger>, session: i64, input: Value) {
+        ledger.lock().unwrap().hear_of_turn(session, &input, NOW).unwrap();
     }
 
-    fn fail(ledger: &Mutex<Ledger>, session: i64, error: &str) {
+    pub(crate) fn fail(ledger: &Mutex<Ledger>, session: i64, error: &str) {
         hear(ledger, session, json!({ "hook_event_name": "StopFailure", "error": error }));
     }
 
@@ -2189,7 +2222,7 @@ mod tests {
     }
 
     /// A ledger with one work, one pull request, and one agent.
-    fn managed() -> (tempfile::TempDir, Mutex<Ledger>, i64) {
+    pub(crate) fn managed() -> (tempfile::TempDir, Mutex<Ledger>, i64) {
         let (directory, mut ledger) = ledger();
         let work = ledger.add_work("Label", 1).unwrap();
         ledger.add_pull(work, &pull(1), None).unwrap();
@@ -2201,7 +2234,7 @@ mod tests {
         ledger.lock().unwrap().save_status(&pull(1), &status("a", &[]), &[failure(1)], 2).unwrap();
     }
 
-    fn is_unresponsive(ledger: &Mutex<Ledger>) -> bool {
+    pub(crate) fn is_unresponsive(ledger: &Mutex<Ledger>) -> bool {
         ledger.lock().unwrap().sessions().unwrap()[0].is_unresponsive
     }
 
@@ -2239,6 +2272,10 @@ mod tests {
             assert_eq!(hook["async"] == true, is_async, "{event}");
         }
         assert_eq!(hooks["SessionStart"][0]["hooks"][0]["command"], "'/x/hanabotti' agent start");
+        // Its other kinds stay with the hooks of the user.
+        assert_eq!(hooks["Notification"].as_array().unwrap().len(), 1);
+        assert_eq!(hooks["Notification"][0]["matcher"], "quota_auto_resume_fired");
+        assert_eq!(hooks["Notification"][0]["hooks"][0]["command"], "'/x/hanabotti' agent went-on");
         for event in ["SubagentStart", "SubagentStop"] {
             assert_eq!(hooks[event][0]["hooks"][0]["command"], "'/x/hanabotti' agent subagent");
         }
@@ -2660,11 +2697,11 @@ mod tests {
         assert_eq!(wait(&ledger, session, LIMIT).await.unwrap(), Waited::Replaced);
     }
 
-    const NOW: i64 = 10_000_000;
-    const MINUTE: i64 = 60_000;
+    pub(crate) const NOW: i64 = 10_000_000;
+    pub(crate) const MINUTE: i64 = 60_000;
 
     /// A `rex` for an agent whose screen is the fixture `screen`. `inspect` handles the check for a closed block.
-    fn rex_with(screen: &str, inspect: &str) -> (tempfile::TempDir, crate::rex::Rex) {
+    pub(crate) fn rex_with(screen: &str, inspect: &str) -> (tempfile::TempDir, crate::rex::Rex) {
         let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/screens");
         fake_rex(&format!(
             r#"case "$*" in
@@ -2681,7 +2718,7 @@ mod tests {
     }
 
     /// An agent in block:1 that started long ago, with one unread failure that arrived `age` before NOW.
-    fn silent(age: i64) -> (tempfile::TempDir, Mutex<Ledger>, i64) {
+    pub(crate) fn silent(age: i64) -> (tempfile::TempDir, Mutex<Ledger>, i64) {
         let (directory, ledger, session) = managed();
         {
             let mut ledger = ledger.lock().unwrap();
@@ -2725,7 +2762,7 @@ mod tests {
     }
 
     /// An agent that read its news and has a failure to repair.
-    fn at_work() -> (tempfile::TempDir, Mutex<Ledger>, i64) {
+    pub(crate) fn at_work() -> (tempfile::TempDir, Mutex<Ledger>, i64) {
         let (directory, ledger, session) = stopped(&["a"]);
         assert!(ledger.lock().unwrap().has_task(1).unwrap());
         (directory, ledger, session)
@@ -2759,7 +2796,7 @@ mod tests {
 
     #[tokio::test]
     async fn nobody_goes_on_where_it_does_not_help_or_was_not_wished() {
-        for error in ["rate_limit", "authentication_failed", "billing_error", "unknown"] {
+        for error in ["authentication_failed", "billing_error", "unknown"] {
             let (_directory, ledger, session) = at_work();
             fail(&ledger, session, error);
             assert!(is_unresponsive(&ledger), "{error}");
@@ -2835,7 +2872,7 @@ mod tests {
         };
         let mut told = vec![];
         for _ in 0..3 {
-            fail(&ledger, session, "rate_limit");
+            fail(&ledger, session, "billing_error");
             // The hook of the last tool comes late.
             hear(&ledger, session, json!({ "hook_event_name": "PostToolUse" }));
             assert!(is_unresponsive(&ledger));
@@ -2845,7 +2882,7 @@ mod tests {
         }
         assert_eq!(told, [1, 0, 0]);
         hear(&ledger, session, json!({ "hook_event_name": "PostToolUse" }));
-        fail(&ledger, session, "rate_limit");
+        fail(&ledger, session, "billing_error");
         assert_eq!(notices(), 1);
     }
 
@@ -3021,7 +3058,7 @@ mod tests {
     }
 
     /// An agent in block:1 without a waiter that read about a failing check, which still fails.
-    fn stopped(failures: &[&str]) -> (tempfile::TempDir, Mutex<Ledger>, i64) {
+    pub(crate) fn stopped(failures: &[&str]) -> (tempfile::TempDir, Mutex<Ledger>, i64) {
         let (directory, ledger, session) = managed();
         {
             let mut ledger = ledger.lock().unwrap();

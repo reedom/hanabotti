@@ -1,5 +1,6 @@
 import type { Block } from "./generated/Block";
 import type { Left } from "./generated/Left";
+import type { LimitWait } from "./generated/LimitWait";
 import type { PullCard } from "./generated/PullCard";
 import type { PullKey } from "./generated/PullKey";
 import type { Question } from "./generated/Question";
@@ -160,20 +161,44 @@ export function ago(then: number, now: number): string {
   return `${Math.floor(minutes / (24 * 60))}日前`;
 }
 
+/** Leaves out what is the same today. */
+export function shortTime(at: number, now: number): string {
+  const [date, today] = [new Date(at), new Date(now)];
+  const time = date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === today.toDateString()) return time;
+  const day = `${date.getMonth() + 1}/${date.getDate()}`;
+  return `${date.getFullYear() === today.getFullYear() ? day : `${date.getFullYear()}/${day}`} ${time}`;
+}
+
 const AGENT_NAMES: Record<WorkKind, string> = { project: "案件のエージェント", build: "実装のエージェント", single: "エージェント", concierge: "総合コンシェルジュ" };
 const AGENT_STATES = { busy: "対応中", idle: "待機中", silent: "反応していない", asking: "フォルダの確認待ち", none: "いない" };
 
 /** How the main agent of a work looks, and the words for that. */
 export function agentStateOf({ about, session }: Pick<WorkCard, "about" | "session">): { look: keyof typeof AGENT_STATES; text: string } {
-  const look = lookOf(session);
-  return { look, text: `${AGENT_NAMES[about.kind]}: ${AGENT_STATES[look]}` };
+  return { look: lookOf(session), text: `${AGENT_NAMES[about.kind]}: ${stateNameOf(session)}` };
 }
 
 const lookOf = (session: WorkCard["session"]): keyof typeof AGENT_STATES =>
-  !session ? "none" : session.trust_folder ? "asking" : session.is_unresponsive ? "silent" : session.is_idle ? "idle" : "busy";
+  !session ? "none" : session.trust_folder ? "asking" : session.is_unresponsive ? "silent" : session.is_idle || session.limit ? "idle" : "busy";
 
-/** What the page says about an agent that does not respond. `agent` names it. */
-export const silenceOf = ({ session }: Pick<WorkCard, "session">, agent: string): string =>
-  session?.start_trouble ? `${agent}を起動できない: ${session.start_trouble}` : `${agent}が反応していない`;
+/** Follows the name of an agent. */
+export function limitText({ goes_on_at, is_cancelled }: LimitWait, now = Date.now()): string {
+  if (goes_on_at !== null) return `Claude の上限で待っている（${shortTime(goes_on_at, now)} に続ける予定）`;
+  return `Claude の上限で止まっている${is_cancelled ? "（待つのを取り消した）" : ""}`;
+}
 
-export const stateNameOf = (session: WorkCard["session"]): string => AGENT_STATES[lookOf(session)];
+/** What the page says about an agent that stands still. `agent` names it. */
+export function silenceOf({ session }: Pick<WorkCard, "session">, agent: string): string {
+  if (session?.start_trouble) return `${agent}を起動できない: ${session.start_trouble}`;
+  return session?.limit ? `${agent}が ${limitText(session.limit)}` : `${agent}が反応していない`;
+}
+
+export const stateNameOf = (session: WorkCard["session"]): string =>
+  session?.limit && !session.trust_folder ? limitText(session.limit) : AGENT_STATES[lookOf(session)];
+
+/** Why something is not read yet, in words that follow what became of it. Null when nothing keeps it. */
+export function unreadNote(session: WorkCard["session"]): string | null {
+  if (session?.trust_folder) return "フォルダの確認に答えると読む";
+  if (session?.is_unresponsive) return session.limit ? `エージェントが ${limitText(session.limit)}` : "エージェントが反応していない";
+  return session?.limit && (session.limit.goes_on_at !== null || session.limit.is_cancelled) ? "Claude の上限が戻ると読む" : null;
+}

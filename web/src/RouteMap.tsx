@@ -8,7 +8,7 @@ import type { Question } from "./generated/Question";
 import type { Step } from "./generated/Step";
 import type { WorkCard } from "./generated/WorkCard";
 import { PARTS, useSteadyPlace } from "./keptPlace";
-import { isWithin, STEPS } from "./labels";
+import { isWithin, limitText, STEPS } from "./labels";
 import type { MapPlace } from "./Columns";
 import { Details, OneTask } from "./OneTask";
 import { isSame, type Pick, type Picked, textOf } from "./pick";
@@ -341,7 +341,7 @@ function RouteSection({ route, build, pulls, board, workspace, now, place, picke
       {boss && (
         <p className="route-boss">
           {!boss.at && <SmallFace look={BOSS_LOOKS[boss.state]} />}
-          {`${BOSS_TEXTS[boss.state]}${watched ? `（#${watched.pull.number} を待っている）` : ""}${others > 0 ? `、ほかに ${others} 体` : ""}`}
+          {`${build.session?.limit && boss.state !== "asking" ? `まとめ役が ${limitText(build.session.limit, now)}` : BOSS_TEXTS[boss.state]}${watched ? `（#${watched.pull.number} を待っている）` : ""}${others > 0 ? `、ほかに ${others} 体` : ""}`}
         </p>
       )}
       {picked && <p><button type="button" className="to-all" onClick={() => onPick(null)}>すべての作業に戻る</button></p>}

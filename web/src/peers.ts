@@ -5,7 +5,7 @@ import type { Said } from "./generated/Said";
 import type { Unseen } from "./generated/Unseen";
 import type { WorkCard } from "./generated/WorkCard";
 import type { WorkKind } from "./generated/WorkKind";
-import { stateNameOf } from "./labels";
+import { stateNameOf, unreadNote } from "./labels";
 
 /** Whom the user talks with. */
 export type Peer = {
@@ -99,10 +99,10 @@ export function progressOf(said: Said[], work: WorkCard | undefined, isStopped =
 export function progressText(isRead: boolean, work: WorkCard | undefined, isStopped: boolean): string | null {
   if (!work) return null;
   const { session } = work;
-  const isBusy = session !== null && !session.is_idle && !session.is_unresponsive && !session.trust_folder;
+  const isBusy = session !== null && !session.is_idle && !session.is_unresponsive && !session.limit && !session.trust_folder;
   if (isRead) return isBusy ? WORKING : "読んだ";
-  if (session?.trust_folder) return "届いた（フォルダの確認に答えると読む）";
-  if (session?.is_unresponsive) return "届いた（エージェントが反応していない）";
+  const note = unreadNote(session);
+  if (note !== null) return `届いた（${note}）`;
   return isStopped ? "預かった。再開すると届く" : "届いた";
 }
 
@@ -113,12 +113,3 @@ export function latestReply(said: Said[]): number | null {
 }
 
 export const unseenOf = ({ id }: Peer, unseen: Unseen[]): number => unseen.find(({ work }) => work === id)?.count ?? 0;
-
-/** Leaves out what is the same today. */
-export function shortTime(at: number, now: number): string {
-  const [date, today] = [new Date(at), new Date(now)];
-  const time = date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
-  if (date.toDateString() === today.toDateString()) return time;
-  const day = `${date.getMonth() + 1}/${date.getDate()}`;
-  return `${date.getFullYear() === today.getFullYear() ? day : `${date.getFullYear()}/${day}`} ${time}`;
-}

@@ -13,7 +13,7 @@ import type { Thread } from "./generated/Thread";
 import type { Ticket } from "./generated/Ticket";
 import type { Turn } from "./generated/Turn";
 import type { WorkCard } from "./generated/WorkCard";
-import type { Label } from "./labels";
+import { type Label, unreadNote } from "./labels";
 
 export const PHASE_NAMES: Record<Phase, string> = { spec: "仕様検討", build: "実装", dev: "dev 確認", qa: "QA 確認" };
 
@@ -113,8 +113,8 @@ export function senderOf(sender: Sender | null): string {
 /** That an agent has read it does not mean that it is done. */
 export function readState({ is_read }: Told, work: WorkCard | undefined): string {
   if (is_read) return "エージェントが読んだ";
-  if (work?.session?.trust_folder) return "まだ読まれていない（フォルダの確認に答えると読む）";
-  return work?.session?.is_unresponsive ? "まだ読まれていない（エージェントが反応していない）" : "まだ読まれていない";
+  const note = unreadNote(work?.session ?? null);
+  return note === null ? "まだ読まれていない" : `まだ読まれていない（${note}）`;
 }
 
 /** The work that a path like /projects/12 opens. */

@@ -19,8 +19,13 @@ ALTER TABLE pulls ADD COLUMN allowed_paths TEXT;
 UPDATE pulls SET last_reason = NULL;
 ";
 
+/// The later version is so small that it goes with this one.
 #[cfg(test)]
-pub(crate) const UNDO: &str = "ALTER TABLE pulls DROP COLUMN last_reason; ALTER TABLE pulls DROP COLUMN allowed_paths;";
+pub(crate) const UNDO: &str = "
+DROP TABLE limit_waits;
+ALTER TABLE pulls DROP COLUMN last_reason;
+ALTER TABLE pulls DROP COLUMN allowed_paths;
+";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

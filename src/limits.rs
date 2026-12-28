@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::ledger::Ledger;
+use crate::limit_waits;
 use crate::usage;
 
 /// `notified_for` is the end of the window that the user has heard about.
@@ -32,6 +33,8 @@ pub(crate) const UNDO: &str = "DROP TABLE limits;";
 const NAMES: [&str; 3] = ["five_hour", "seven_day", "spend_limit"];
 /// The user hears from here on.
 const HIGH: f64 = 80.0;
+/// From here on, Claude refuses to work until the window ends. Behind a gateway, the value can get higher.
+pub(crate) const USED_UP: f64 = 100.0;
 /// A value that is younger than this is as good as a new one.
 const FRESH: i64 = 60_000;
 /// The status line must not wait for this program.
@@ -50,20 +53,30 @@ pub struct Limit {
     pub at: i64,
 }
 
+/// The names of the windows that the input has, with how much of each is used and when it ends.
+fn windows(input: &Value) -> impl Iterator<Item = (&'static str, f64, i64)> {
+    NAMES.into_iter().filter_map(|name| {
+        let window = &input["rate_limits"][name];
+        let (used, resets_at) = (window["used_percentage"].as_f64()?, window["resets_at"].as_f64()?);
+        Some((name, used, (resets_at * 1000.0) as i64))
+    })
+}
+
+/// When the last of the used-up windows ends.
+fn end_of_used_up(input: &Value) -> Option<i64> {
+    windows(input).filter(|(_, used, _)| *used >= USED_UP).map(|(.., resets_at)| resets_at).max()
+}
+
 /// Keeps what the input says. One window may be missing while another is there. `at` is when the conversation last heard
 /// from Claude: the status line of an idle agent runs again with what it heard long ago, and that must not win. The
 /// pages load again with every change of the database, so the same value is not written each time.
 fn note(connection: &Connection, input: &Value, at: i64) -> Result<()> {
-    for name in NAMES {
-        let window = &input["rate_limits"][name];
-        let (Some(used), Some(resets_at)) = (window["used_percentage"].as_f64(), window["resets_at"].as_f64()) else {
-            continue;
-        };
+    for (name, used, resets_at) in windows(input) {
         connection.execute(
             "INSERT INTO limits (name, used, resets_at, at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (name) DO UPDATE SET used = excluded.used, resets_at = excluded.resets_at, at = excluded.at
              WHERE excluded.at >= at AND (excluded.at >= at + ?5 OR excluded.used <> used OR excluded.resets_at <> resets_at)",
-            params![name, used, (resets_at * 1000.0) as i64, at, FRESH],
+            params![name, used, resets_at, at, FRESH],
         )?;
     }
     Ok(())
@@ -95,18 +108,20 @@ pub(crate) fn status_line(program: &str, folder: &Path) -> Option<Value> {
     wrapped(program, &settings_of_user()?, folder)
 }
 
-/// Notes the limits, and becomes the status line of the user. Returns only when there is none.
-pub(crate) fn show_status(database: &Path) -> Result<()> {
+/// Notes the limits, also as those of the agent that runs this, and becomes the status line of the user. Returns only when there is none.
+pub(crate) fn show_status(database: &Path, session: Option<i64>) -> Result<()> {
     let mut input = vec![];
     std::io::stdin().lock().read_to_end(&mut input)?;
     let noted = || -> Result<()> {
         let input: Value = serde_json::from_slice(&input)?;
-        let record = input["transcript_path"].as_str().map(Path::new);
-        let Some(at) = record.and_then(usage::last_reply) else { return Ok(()) };
         // Another version of this program may have the database, so nothing here changes its form.
         let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         connection.busy_timeout(PATIENCE)?;
-        note(&connection, &input, at)
+        let record = input["transcript_path"].as_str().map(Path::new);
+        if let Some(at) = record.and_then(usage::last_reply) {
+            note(&connection, &input, at)?;
+        }
+        session.map_or(Ok(()), |session| limit_waits::hear(&connection, session, end_of_used_up(&input)))
     };
     // Claude Code shows no error of a status line, and the user has to see the usual one in any case.
     if let Err(error) = noted() {
@@ -207,6 +222,19 @@ mod tests {
             high.len()
         };
         assert_eq!([hear(80.0, 90), hear(80.5, 90), hear(95.0, 90), hear(81.0, 200)], [0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn last_end_counts_only_windows_that_are_used_up() {
+        let end = |windows: Value| end_of_used_up(&json!({ "rate_limits": windows }));
+        let window = |used: f64, resets_at: i64| json!({ "used_percentage": used, "resets_at": resets_at });
+        assert_eq!(end(json!({ "five_hour": window(100.0, 50), "seven_day": window(99.9, 90) })), Some(50_000));
+        assert_eq!(end(json!({ "five_hour": window(100.0, 50), "seven_day": window(100.0, 90) })), Some(90_000));
+        // The limit of a gateway keeps everything out until it ends, and may be passed by a little.
+        assert_eq!(end(json!({ "five_hour": window(3.0, 50), "spend_limit": window(104.0, 700) })), Some(700_000));
+        assert_eq!(end(json!({ "five_hour": window(99.0, 50) })), None);
+        assert_eq!(end(json!({ "another": window(100.0, 50) })), None);
+        assert_eq!(end(Value::Null), None);
     }
 
     #[test]

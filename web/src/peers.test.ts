@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { conciergeOf, latestReply, ownerOf, progressOf, refusalOf, restartOf, shortTime, stateOf, unseenOf, versionOf } from "./peers";
+import { conciergeOf, latestReply, ownerOf, progressOf, refusalOf, restartOf, stateOf, unseenOf, versionOf } from "./peers";
+import { shortTime } from "./labels";
 import type { ClosedWork } from "./generated/ClosedWork";
 import type { Reply } from "./generated/Reply";
 import type { Restart } from "./generated/Restart";
@@ -80,6 +81,10 @@ describe("最後の文がどうなったか", () => {
     const working = [false, true].flatMap((is_read) => [works[0]!, busy].map((one) => progressOf([instruction(1, is_read)], one)?.isWorking));
     expect(working).toEqual([false, false, false, true]);
     expect(words(false, work(1, "project", { ...IDLE, is_unresponsive: true } as WorkCard["session"]))).toBe("届いた（エージェントが反応していない）");
+    const limited = (is_unresponsive: boolean, goes_on_at: number | null) => work(1, "project", { ...IDLE, is_unresponsive, limit: { goes_on_at, is_cancelled: false } } as WorkCard["session"]);
+    expect(words(false, limited(false, 1))).toBe("届いた（Claude の上限が戻ると読む）");
+    expect(words(false, limited(true, null))).toBe("届いた（エージェントが Claude の上限で止まっている）");
+    expect(words(false, limited(false, null))).toBe("届いた");
     expect(words(false, work(1, "project", { ...IDLE, is_idle: false, trust_folder: "/w/app" } as WorkCard["session"]))).toBe("届いた（フォルダの確認に答えると読む）");
   });
 

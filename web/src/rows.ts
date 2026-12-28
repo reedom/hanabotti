@@ -63,6 +63,8 @@ function nowOf(work: WorkCard, parts: WorkCard[], open: Question[], terminal: st
   const threads = parts.flatMap(({ about }) => about.threads);
   const mine = threads.find(({ turn }) => turn === "me");
   if (mine) return { label: "返信", text: mine.title, tone: "wait" };
+  const limited = parts.find(({ session }) => session?.limit);
+  if (limited) return { label: "", text: silenceOf(limited, limited === work ? "エージェント" : "実装のエージェント"), tone: null };
   const pulls = parts.flatMap(({ pulls }) => pulls).filter(({ state }) => state === "open");
   const failed = pulls.find(isFailing);
   if (failed) return { label: "CI 失敗", text: nameOf(failed), tone: "bad" };
