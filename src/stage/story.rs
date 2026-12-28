@@ -82,6 +82,8 @@ pub enum Scene {
     S9,
     /// The tasks run, while another project waits for the user. For the picture at the top of the README.
     S10,
+    /// Each task has its own pull request, and each is somewhere else. For the picture of the lines in the README.
+    S11,
 }
 
 impl Scene {
@@ -97,7 +99,8 @@ impl Scene {
             "S8" => Scene::S8,
             "S9" => Scene::S9,
             "S10" => Scene::S10,
-            _ => bail!("no scene {name}. The scenes are S1 to S10"),
+            "S11" => Scene::S11,
+            _ => bail!("no scene {name}. The scenes are S1 to S11"),
         })
     }
 }
@@ -258,7 +261,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
     let count = match scene {
         Scene::Whole => 0,
         Scene::S1 | Scene::S3 | Scene::S9 => 1,
-        Scene::S2 | Scene::S10 => 2,
+        Scene::S2 | Scene::S10 | Scene::S11 => 2,
         Scene::S4 => 4,
         Scene::S5 | Scene::S6 | Scene::S7 | Scene::S8 => 5,
     };
@@ -274,6 +277,9 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
             play.step(at).await?;
         }
     }
+    if scene == Scene::S11 {
+        spread(play, now).await?;
+    }
     play.advance(now - MINUTE).await?;
     let first = [Cue::Gather, Cue::FailCheck, Cue::SecondPull, Cue::PassCheck];
     let later = |count: usize| first[count..].iter().copied();
@@ -285,7 +291,7 @@ pub(super) async fn prepare(play: &mut Play, scene: Scene, now: i64) -> Result<(
         Scene::S1 => std::iter::once(Cue::Ask).chain(later(0)).collect(),
         Scene::S4 | Scene::S5 => later(2).collect(),
         Scene::S6 | Scene::S7 => [Cue::AnswerInSlack].into(),
-        Scene::S8 => [].into(),
+        Scene::S8 | Scene::S11 => [].into(),
     };
     match scene {
         Scene::S6 => await_answer(play, now)?,
@@ -766,6 +772,34 @@ fn gather(play: &mut Play, now: i64) -> Result<()> {
         play.ledger().ask_with(build, &lesson, &[picture], at)?;
         Ok(())
     });
+    Ok(())
+}
+
+/// All tasks but the last one end, each with a pull request of its own that has come further than the next one.
+async fn spread(play: &mut Play, now: i64) -> Result<()> {
+    // The build starts a little after the answer.
+    play.advance(now - SETTLED + MINUTE).await?;
+    let build = play.cast.build.context("no build yet")?;
+    play.ledger().set_build_reach(build, Step::Qa)?;
+    let ends = [
+        (6, Some((Step::Dev, "QA 環境で確かめています"))),
+        (4, Some((Step::Merge, "dev 環境で確かめています"))),
+        (2, None),
+    ];
+    for (((minutes, merged), id), (number, (title, key, _))) in
+        ends.into_iter().zip(play.cast.tasks.clone()).zip((43..).zip(TASKS))
+    {
+        let at = now - minutes * MINUTE;
+        play.advance(at).await?;
+        let pull = PullKey { number, ..list() };
+        play.finish_task(build, id, "動きを確かめ、PR に入れた", at)?;
+        play.open_pull(build, &pull, title, &[id], at)?;
+        move_ticket(play, key, title, IN_REVIEW, at)?;
+        if let Some((until, doing)) = merged {
+            play.finish_old_pull(build, &pull, until, at + MINUTE)?;
+            play.doing(&pull, doing, at + MINUTE)?;
+        }
+    }
     Ok(())
 }
 

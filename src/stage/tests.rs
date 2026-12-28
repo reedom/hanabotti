@@ -114,7 +114,7 @@ impl Film {
     }
 }
 
-const ALL: [Scene; 11] = [
+const ALL: [Scene; 12] = [
     Scene::Whole,
     Scene::S1,
     Scene::S2,
@@ -126,6 +126,7 @@ const ALL: [Scene; 11] = [
     Scene::S8,
     Scene::S9,
     Scene::S10,
+    Scene::S11,
 ];
 
 #[tokio::test]
@@ -372,6 +373,30 @@ async fn s10_one_project_works_while_another_waits() {
 }
 
 #[tokio::test]
+async fn s11_each_task_is_somewhere_else() {
+    let mut film = Film::start(Scene::S11).await;
+    let places = |film: &Film| {
+        let build = film.work(BUILD);
+        let place = |pulls: &[String]| {
+            let pull = build.pulls.iter().find(|pull| pulls.contains(&format!("{}#{}", pull.repo, pull.number)))?;
+            Some((pull.state, pull.done, pull.reach))
+        };
+        build.about.tasks.iter().map(|task| (task.state, place(&task.pulls))).collect::<Vec<_>>()
+    };
+    let shown = [
+        (TaskState::Done, Some((PullState::Merged, Step::Dev, Step::Qa))),
+        (TaskState::Done, Some((PullState::Merged, Step::Merge, Step::Qa))),
+        (TaskState::Done, Some((PullState::Open, Step::Pull, Step::Qa))),
+        (TaskState::Running, None),
+    ];
+    assert_eq!(places(&film), shown);
+
+    film.wait(60).await;
+    assert_eq!(places(&film), shown, "the picture needs all of it for as long as it takes");
+    assert_eq!(film.cue().await, None);
+}
+
+#[tokio::test]
 async fn the_whole_story_goes_from_the_goal_to_the_end() {
     let mut film = Film::start(Scene::Whole).await;
     let concierge =
@@ -553,7 +578,7 @@ fn the_command_reads_its_words() {
     assert_eq!(parsed("start s4 --no-app --port 50000 --folder /x"), Some((action, Some("/x".into()))));
     assert_eq!(parsed("next"), Some((Action::Next, None)));
     assert_eq!(parsed("stop --folder /x"), Some((Action::Stop, Some("/x".into()))));
-    for wrong in ["", "start S11", "start --port", "start S1 S2", "next --port 1", "stop --no-app", "begin"] {
+    for wrong in ["", "start S12", "start --port", "start S1 S2", "next --port 1", "stop --no-app", "begin"] {
         assert_eq!(parsed(wrong), None, "{wrong}");
     }
 }

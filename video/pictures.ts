@@ -69,14 +69,12 @@ const PICTURES: Record<string, Script> = {
     },
   },
   route: {
-    scene: "S2",
-    play: async ({ page, next }) => {
+    scene: "S11",
+    play: async ({ page }) => {
       await resize(page, WINDOW);
       await openMain(page);
-      await page.getByText("4 体が作業中").waitFor({ timeout: PATIENCE });
       const map = page.locator("section, div").filter({ has: page.locator(".route-key") }).last();
-      await next();
-      await page.getByText("2 体が作業中").waitFor({ timeout: PATIENCE });
+      await page.getByText("1 体が作業中").waitFor({ timeout: PATIENCE });
       await sleep(300);
       await take(page, "route", await around([map], 12));
     },
