@@ -3,7 +3,7 @@ import { AgentButton } from "./AgentButton";
 import { markArrived } from "./arrival";
 import { markRepliesSeen, type OnReport, shelveTopic, unshelveTopic, useConversation } from "./api";
 import { isInApp } from "./bridge";
-import { CopyThread } from "./CopyThread";
+import { CopySaying } from "./CopySaying";
 import { latestReply, type Peer, progressOf, refusalOf, restartOf, shortTime, stateOf, versionOf } from "./peers";
 import { AgentFace, PeerFace } from "./Face";
 import { isInFront, useReturns } from "./front";
@@ -20,7 +20,7 @@ import { Quoted } from "./Talk";
 import { QUOTE_PURGED, timeOf } from "./ToldList";
 import { TopicList } from "./TopicList";
 import { placeFrom, type TopicAt } from "./topics";
-import { titleIn } from "./transcript";
+import { textOf, titleIn } from "./transcript";
 import { Working } from "./Working";
 import { Writing } from "./Writing";
 
@@ -139,6 +139,10 @@ function Thread({ peer, at, arriving, board, questions, unseen, isShown, isBegun
   };
   const progress = progressOf(said, peer.work, board?.stopped != null);
   const face = peer.work ? <AgentFace work={peer.work} /> : <PeerFace isConcierge={peer.key === "concierge"} />;
+  const copyOf = (one: Said) => {
+    const text = textOf(one, said);
+    return text !== null && <CopySaying text={text} onError={onError} />;
+  };
   const hasOtherNews = conversation !== null && unseen > conversation.unseen;
   return (
     <>
@@ -147,7 +151,6 @@ function Thread({ peer, at, arriving, board, questions, unseen, isShown, isBegun
           スレッド一覧{hasOtherNews && <span className="news"><span className="hidden">ほかのスレッドに新しい返事あり</span></span>}
         </button>
         <h3 title={conversation?.title}>{conversation?.title}</h3>
-        {conversation && peer.id !== null && <CopyThread work={peer.id} conversation={conversation} agent={peer.name} onError={onError} />}
         {conversation && <button type="button" className="shelve" aria-label={`「${conversation.title}」を${conversation.is_shelved ? "一覧に戻す" : "アーカイブ"}`} onClick={() => shelveOrBack(conversation)}>{conversation.is_shelved ? "一覧に戻す" : "アーカイブ"}</button>}
       </header>
       <div className="flow-area" data-topic={topic ?? undefined} data-topic-work={peer.id ?? undefined}>
@@ -171,6 +174,7 @@ function Thread({ peer, at, arriving, board, questions, unseen, isShown, isBegun
                     </div>
                     <p className="when">
                       <Time at={one.created_at} />
+                      {copyOf(one)}
                       {progress?.instruction === one.id && <span role="status">{progress.text}<Working progress={progress} /></span>}
                     </p>
                   </LinksOf>
@@ -180,7 +184,7 @@ function Thread({ peer, at, arriving, board, questions, unseen, isShown, isBegun
                   {face}
                   <div>
                     <ReplyBody reply={one} questions={questions} without={without} />
-                    <p className="when"><Time at={one.created_at} /></p>
+                    <p className="when"><Time at={one.created_at} />{copyOf(one)}</p>
                   </div>
                 </article>
               ),

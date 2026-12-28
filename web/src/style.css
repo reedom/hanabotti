@@ -572,15 +572,26 @@ button.danger {
   cursor: pointer;
 }
 
-.topic-head > .copy {
+/* Larger than the line, which keeps its height. */
+.when > .copy {
   display: grid;
   place-items: center;
-  width: 32px;
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  margin: -6px;
   padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.when > .copy:is(:hover, :focus-visible) {
+  color: var(--text);
 }
 
 .copy > svg {
-  width: 16px;
+  width: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.4;

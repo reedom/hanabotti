@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { finishItem, focusAgent, hintOf, loadWhole, openItem, selectSession } from "./api";
+import { finishItem, focusAgent, hintOf, openItem, selectSession } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -24,16 +24,4 @@ test("failures are texts", async () => {
   expect(await focusAgent(1)).toBe("エージェントのタブがありません");
   answer(null, 204);
   expect(await finishItem("a")).toBeNull();
-});
-
-test("スレッドは、最初から全部そろったときだけ渡す", async () => {
-  const fetched = vi.fn();
-  vi.stubGlobal("fetch", fetched);
-  fetched.mockResolvedValueOnce(Response.json({ title: "並び順", left: 0 }));
-  expect(await loadWhole(3, 5)).toMatchObject({ title: "並び順" });
-  expect(fetched).toHaveBeenCalledWith("/api/conversation?work=3&topic=5&older=false&from=0");
-  fetched.mockResolvedValueOnce(Response.json({ left: 2 }));
-  await expect(loadWhole(3, 5)).rejects.toThrow();
-  fetched.mockResolvedValueOnce(new Response("no", { status: 500 }));
-  await expect(loadWhole(3, 5)).rejects.toThrow();
 });
