@@ -411,6 +411,7 @@ mod tests {
                 text: "72 hours".into(),
                 is_direct: spot.is_direct,
                 ticket: None,
+                reason: None,
             };
             let question = NewQuestion {
                 kind: QuestionKind::Send,

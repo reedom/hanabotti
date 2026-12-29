@@ -115,9 +115,10 @@ pub const USAGE: &str = "usage:
   hanabotti doc add FILE --title TEXT         a page in HTML, or a screenshot in PNG or JPEG
   hanabotti doc open DOCUMENT                 opens a tab in the app of the user
   hanabotti doc save DOCUMENT FILE            writes a document of your work to a new file, also a picture from the user
-  hanabotti draft [--pull OWNER/NAME#NUMBER]  reads {\"to\": \"LINK of a Slack message, or of a ticket or a comment in Linear, or a CHANNEL ID of Slack\", \"text\", \"title\", \"background\", \"effect\", \"advice\", \"follows\": QUESTION, \"blocks\": as for ask}
+  hanabotti draft [--pull OWNER/NAME#NUMBER]  reads {\"to\": \"LINK of a Slack message, or of a ticket or a comment in Linear, or a CHANNEL ID of Slack\", \"text\", \"title\", \"background\", \"effect\", \"advice\", \"follows\": QUESTION, \"blocks\": as for ask, \"calls_person\": true if the text calls a person on purpose}
                                               needs_approval is false for a new comment on a ticket of the work in Linear that is assigned to
-                                              the user, if it calls nobody. It goes out at once. Otherwise reason tells why the user has to approve
+                                              the user, if it calls nobody. It goes out at once. Otherwise reason tells why the user has to approve.
+                                              needs_rewrite is true when only the words in found stand in the way. Then nothing was sent or asked
   hanabotti ticket add                        reads {\"title\", \"description\", \"parent\": \"DEMO-1\" or \"team\": \"DEMO\", \"assignee\": \"me\", \"@DISPLAY_NAME\" or a full name, \"project\": NAME or LINK, \"milestone\": NAME}
   hanabotti ticket state KEY STATE
   hanabotti ticket read KEY                   the title and the description of a ticket that an agent of the work added,
@@ -305,6 +306,9 @@ struct DraftInput {
     follows: Option<i64>,
     #[serde(default, deserialize_with = "given")]
     blocks: Option<Value>,
+    /// Whether the text is meant to call a person, which the user then approves.
+    #[serde(default)]
+    calls_person: bool,
 }
 
 /// Where a draft goes.
@@ -402,7 +406,19 @@ async fn into_draft(slack: &SlackApi, settings: &SlackSettings, to: &str, text: 
         }),
         None => None,
     };
-    Ok(Draft { service: Service::Slack, channel, thread_ts, place, link, parent, names, text, is_direct, ticket: None })
+    Ok(Draft {
+        service: Service::Slack,
+        channel,
+        thread_ts,
+        place,
+        link,
+        parent,
+        names,
+        text,
+        is_direct,
+        ticket: None,
+        reason: None,
+    })
 }
 
 /// Slack names a group "mpdm-a--b--c-1".
@@ -500,14 +516,16 @@ impl DraftInput {
     }
 }
 
+const REWRITE: &str = "found の部分が、人へのメンションになりうる。何も送っていない。人を呼ぶつもりが無ければ、その部分を書き直して出し直す。人を呼ぶ文なら、calls_person を true にして出し直すと、承認待ちになる";
+
 /// Why the user has to approve the draft. The service looks again before the text goes out.
 async fn find_obstacle(ledger: &Ledger, work: i64, question: &NewQuestion) -> Result<Option<String>> {
     let draft = question.draft.as_ref().context("the question has no draft")?;
-    if let Some(obstacle) = ledger.obstacle(work, draft, &draft.text)? {
+    if let Some(obstacle) = ledger.obstacle(work, question)? {
         return Ok(Some(obstacle.to_string()));
     }
     match linear::connect().await {
-        Ok(linear) => Ok(unapproved::obstacle_in_linear(&linear, &draft.channel).await),
+        Ok(linear) => Ok(unapproved::obstacle_in_linear(&linear, &draft.channel, &draft.text).await),
         Err(error) => Ok(Some(error.to_string())),
     }
 }
@@ -1740,14 +1758,28 @@ pub async fn run(arguments: &[String]) -> Result<()> {
         Command::Draft { pull } => {
             let work = own_work(&ledger, pull.as_ref())?;
             let input: DraftInput = read_input()?;
-            let question = input.into_question(pull, &Config::load()?).await?;
+            let calls_person = input.calls_person;
+            let mut question = input.into_question(pull, &Config::load()?).await?;
+            let calling =
+                question.draft.as_ref().map(|draft| unapproved::calling_parts(&draft.text)).unwrap_or_default();
             let outcome = match find_obstacle(&ledger, work, &question).await? {
                 Some(obstacle) => Err(obstacle),
+                None if calls_person => Err(unapproved::CALLS_PERSON.to_string()),
+                // Only the words stand in the way, so the user need not see them before the agent has looked again.
+                None if !calling.is_empty() => {
+                    let rewrite =
+                        json!({ "question": null, "needs_rewrite": true, "found": calling, "reason": REWRITE });
+                    println!("{rewrite}");
+                    return Ok(());
+                }
                 None => ledger.post_unapproved(work, &question, now_ms())?.map_err(str::to_string),
             };
             match outcome {
                 Ok(question) => json!({ "question": question, "needs_approval": false }),
                 Err(reason) => {
+                    if let Some(draft) = &mut question.draft {
+                        draft.reason = Some(reason.clone());
+                    }
                     let question = ledger.ask_with(work, &question, &[], now_ms())?;
                     json!({ "question": question, "needs_approval": true, "reason": reason })
                 }

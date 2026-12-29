@@ -57,6 +57,8 @@ const COMMENT: &str = "query($hash:String){comment(hash:$hash){id body issue{ide
 const TEAMS: &str = "query($key:String!){teams(filter:{key:{eq:$key}}){nodes{id}}}";
 const USERS: &str =
     "query($filter:UserFilter){users(first:100,filter:$filter){nodes{id name displayName isAssignable}}}";
+/// Also those who have left, whose addresses are as private.
+const HAVE_ADDRESS: &str = "query($filter:UserFilter){users(first:1,includeDisabled:true,filter:$filter){nodes{id}}}";
 const VIEWER: &str = "query{viewer{id name displayName isAssignable}}";
 const PROJECTS: &str = "query($filter:ProjectFilter){projects(first:100,filter:$filter){nodes{id name url}}}";
 const MILESTONES: &str =
@@ -644,6 +646,7 @@ impl Linear {
             text: reply,
             is_direct: false,
             ticket: None,
+            reason: None,
         })
     }
 
@@ -795,6 +798,13 @@ impl Linear {
             bail!("Linear has no ticket {key}");
         }
         Ok(data["issue"]["assignee"]["id"] == me)
+    }
+
+    /// Whether one of the addresses belongs to a person in the workspace.
+    pub async fn has_person_at(&self, addresses: &[&str]) -> Result<bool> {
+        let same: Vec<Value> =
+            addresses.iter().map(|address| json!({ "email": { "eqIgnoreCase": address } })).collect();
+        Ok(!self.nodes(HAVE_ADDRESS, "users", json!({ "or": same })).await?.is_empty())
     }
 
     /// Who has the ticket, for an agent without tickets of its own. Compares the IDs, and fails when Linear does not
@@ -1118,9 +1128,32 @@ mod tests {
         ] {
             let (linear, _) = linear(vec![("viewer", answer.clone())]).await;
             assert_eq!(linear.is_assigned_to_me("DEMO-1").await.ok(), expected, "{answer}");
-            let obstacle = crate::unapproved::obstacle_in_linear(&linear, "DEMO-1").await;
+            let obstacle = crate::unapproved::obstacle_in_linear(&linear, "DEMO-1", "Done").await;
             assert_eq!(obstacle.is_none(), expected == Some(true), "{obstacle:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn address_of_a_person_in_the_workspace_needs_the_approval() {
+        let mine = json!({ "data": { "viewer": { "id": "u1" }, "issue": { "identifier": "DEMO-1", "assignee": { "id": "u1" } } } });
+        let text = "Signed in as Sales@example.com, then _b@example.com_";
+        for (people, expected) in [
+            (json!({ "data": { "users": { "nodes": [] } } }), None),
+            (json!({ "data": { "users": { "nodes": [{ "id": "u2" }] } } }), Some("メールアドレスがある")),
+            (json!({ "data": { "users": null } }), Some("確かめられなかった")),
+            (json!({ "errors": [{ "message": "down" }] }), Some("確かめられなかった")),
+        ] {
+            let (linear, seen) = linear(vec![("viewer", mine.clone()), ("users(", people.clone())]).await;
+            let obstacle = crate::unapproved::obstacle_in_linear(&linear, "DEMO-1", text).await;
+            assert_eq!(obstacle.is_some(), expected.is_some(), "{people}: {obstacle:?}");
+            assert!(obstacle.unwrap_or_default().contains(expected.unwrap_or_default()), "{people}");
+            let is = |address: &str| json!({ "email": { "eqIgnoreCase": address } });
+            let wanted = json!({ "or": [is("Sales@example.com"), is("_b@example.com"), is("b@example.com")] });
+            assert_eq!(seen.lock().unwrap()[1]["filter"], wanted);
+        }
+        let (linear, seen) = linear(vec![("viewer", mine)]).await;
+        assert_eq!(crate::unapproved::obstacle_in_linear(&linear, "DEMO-1", "Done").await, None);
+        assert_eq!(seen.lock().unwrap().len(), 1, "without an address there is nobody to look for");
     }
 
     #[tokio::test]

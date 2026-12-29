@@ -72,6 +72,9 @@ pub struct Draft {
     pub is_direct: bool,
     #[serde(default)]
     pub ticket: Option<NewTicket>,
+    /// Why the user has to approve it. None when it went out without that, or came before this was kept.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +407,7 @@ pub(crate) mod tests {
                 text: "72 hours".into(),
                 is_direct: false,
                 ticket: None,
+                reason: None,
             }),
             build: None,
             moving: None,

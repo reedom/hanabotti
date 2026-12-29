@@ -34,4 +34,8 @@ names: Array<[string, string]>, text: string,
 /**
  * A direct message, also to a group.
  */
-is_direct: boolean, ticket: NewTicket | null, };
+is_direct: boolean, ticket: NewTicket | null, 
+/**
+ * Why the user has to approve it. None when it went out without that, or came before this was kept.
+ */
+reason: string | null, };
