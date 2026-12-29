@@ -170,10 +170,10 @@ impl Posting for Services<'_> {
 
     async fn obstacle(&self, approved: &Approved) -> Option<String> {
         if approved.service != Service::Linear {
-            return Some("Linear のほかに送る文は、承認が要る".to_string());
+            return Some("Linear のほかに送る文".to_string());
         }
         match linear::connect().await {
-            Ok(linear) => unapproved::obstacle_in_linear(&linear, &approved.channel).await,
+            Ok(linear) => unapproved::obstacle_in_linear(&linear, &approved.channel, &approved.text).await,
             Err(error) => Some(error.to_string()),
         }
     }

@@ -1012,6 +1012,7 @@ fn draft(play: &mut Play, now: i64) -> Result<()> {
         text: SEND_TIME.into(),
         is_direct: false,
         ticket: None,
+        reason: Some("Slack への投稿".into()),
     };
     let title = "請求の担当に、この文面で聞いてよいですか";
     let question = NewQuestion {

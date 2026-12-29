@@ -337,6 +337,7 @@ function Place({ draft }: { draft: Draft }) {
         {draft.ticket ? "　" : draft.parent ? draft.service !== "slack" && draft.thread_ts === null ? "　次のコメントへの返事を、新しいコメントとして書く　" : "　次のメッセージのスレッドに返信する　" : "　新しく投稿する　"}
         {!around && <LinkTo link={{ url: draft.link, name: `${SERVICE_NAMES[draft.service]} で開く` }} />}
       </p>
+      {draft.reason && <p>承認が要る理由: {draft.reason}</p>}
       {draft.parent && (
         <blockquote>
           <span className="muted">{draft.parent.author}</span>

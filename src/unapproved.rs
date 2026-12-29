@@ -11,6 +11,8 @@ use crate::questions::{self, Answer, AnsweredBy, NewQuestion, QuestionState, wor
 
 pub(crate) const CHANGES: &str = "ALTER TABLE outbox ADD COLUMN is_unapproved INTEGER NOT NULL DEFAULT 0;";
 
+pub const CALLS_PERSON: &str = "人へのメンションになりうる文";
+
 /// A comment that went out without the approval of the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -26,6 +28,51 @@ pub struct Posted {
     pub link: String,
     #[cfg_attr(test, ts(type = "number"))]
     pub at: i64,
+}
+
+/// The mail addresses in the text. Everything else with an `@` may be the name of a person.
+fn addresses(text: &str) -> Vec<&str> {
+    let is_local = |letter: char| letter.is_ascii_alphanumeric() || "._%+-".contains(letter);
+    let is_domain = |letter: char| letter.is_ascii_alphanumeric() || ".-".contains(letter);
+    let address = |at: usize| {
+        let (before, after) = (&text[..at], &text[at + 1..]);
+        let local = &before[before.trim_end_matches(is_local).len()..];
+        let domain = &after[..after.find(|letter| !is_domain(letter)).unwrap_or(after.len())];
+        // The end of a sentence.
+        let domain = domain.trim_end_matches(['.', '-']);
+        // Markdown drops the signs around `_@hana.sato_`, and leaves a name.
+        let is_address = local.starts_with(|letter: char| letter.is_ascii_alphanumeric())
+            || local.ends_with(|letter: char| letter.is_ascii_alphanumeric());
+        let is_host = domain.contains('.') && domain.split('.').all(|label| !label.is_empty());
+        let end = at + 1 + domain.len();
+        (is_address && is_host && !text[end..].starts_with('@'))
+            .then(|| text[at - local.len()..end].trim_start_matches(['_', '.', '-', '%', '+']))
+    };
+    text.match_indices('@').filter_map(|(at, _)| address(at)).collect()
+}
+
+/// The parts of the text that may call a person, for the agent to write in another way.
+pub fn calling_parts(text: &str) -> Vec<String> {
+    const LONGEST: usize = 100;
+    if !may_call_person(text) {
+        return vec![];
+    }
+    let calling = |parts: Vec<&str>| -> Vec<String> {
+        let mut found: Vec<String> = vec![];
+        for part in parts.into_iter().filter(|part| may_call_person(part)) {
+            let part: String = part.trim().chars().take(LONGEST).collect();
+            if !found.contains(&part) {
+                found.push(part);
+            }
+        }
+        found
+    };
+    // A sign can reach over several words, or over several lines.
+    [text.split_whitespace().collect(), text.lines().collect(), vec![text]]
+        .into_iter()
+        .map(calling)
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
 }
 
 /// Linear may turn more than its own notation into a mention, so every sign of one counts.
@@ -57,7 +104,8 @@ fn may_call_person(text: &str) -> bool {
         rest.starts_with(|letter: char| letter.is_ascii_alphabetic())
             && rest.split('>').next().is_some_and(|tag| tag.contains('='))
     });
-    text.contains(['@', '＠'])
+    text.contains('＠')
+        || text.matches('@').count() > addresses(text).len()
         || has_attribute
         || text.split('&').skip(1).any(is_entity)
         || has_unclear_address
@@ -67,28 +115,34 @@ fn may_call_person(text: &str) -> bool {
         || linear::may_mention_person(&text.replace('\\', ""))
 }
 
-/// Why the user has to approve the text, as far as the draft itself tells.
-fn obstacle_in(draft: &Draft, text: &str) -> Option<&'static str> {
+/// Why the user has to approve the draft whatever it says, as far as the draft itself tells.
+fn obstacle_in(draft: &Draft) -> Option<&'static str> {
     match draft.service {
-        Service::Slack => return Some("Slack に送る文は、承認が要る"),
-        Service::Github => return Some("GitHub に送る文は、承認が要る"),
+        Service::Slack => return Some("Slack への投稿"),
+        Service::Github => return Some("GitHub への投稿"),
         Service::Linear => {}
     }
     if draft.ticket.is_some() {
-        return Some("チケットの作成は、承認が要る");
+        return Some("チケットの作成");
     }
-    if draft.thread_ts.is_some() {
-        return Some("コメントへの返信は、承認が要る");
-    }
-    may_call_person(text).then_some("人へのメンションになりうる文は、承認が要る")
+    draft.thread_ts.is_some().then_some("コメントへの返信")
 }
 
-/// Why the user has to approve a comment on this ticket, as far as Linear tells.
-pub async fn obstacle_in_linear(linear: &Linear, ticket: &str) -> Option<String> {
+/// Why the user has to approve this comment on this ticket, as far as Linear tells.
+pub async fn obstacle_in_linear(linear: &Linear, ticket: &str, text: &str) -> Option<String> {
     match linear.is_assigned_to_me(ticket).await {
-        Ok(true) => None,
-        Ok(false) => Some("オーナーが担当のチケットではない".to_string()),
-        Err(error) => Some(format!("チケットの担当を確かめられなかった（{error:#}）")),
+        Ok(true) => {}
+        Ok(false) => return Some("オーナーが担当のチケットではない".to_string()),
+        Err(error) => return Some(format!("チケットの担当を確かめられなかった（{error:#}）")),
+    }
+    let addresses = addresses(text);
+    if addresses.is_empty() {
+        return None;
+    }
+    match linear.has_person_at(&addresses).await {
+        Ok(false) => None,
+        Ok(true) => Some("Linear のワークスペースにいる人のメールアドレスがある".to_string()),
+        Err(error) => Some(format!("メールアドレスがだれのものか確かめられなかった（{error:#}）")),
     }
 }
 
@@ -129,21 +183,28 @@ fn obstacle_before(connection: &Connection, question: &NewQuestion, draft: &Draf
 }
 
 impl Ledger {
-    /// Why the user has to approve the draft, without asking Linear.
-    pub fn obstacle(&self, work: i64, draft: &Draft, text: &str) -> Result<Option<&'static str>> {
-        if let Some(obstacle) = obstacle_in(draft, text) {
+    fn obstacle_of_place(&self, work: i64, draft: &Draft) -> Result<Option<&'static str>> {
+        if let Some(obstacle) = obstacle_in(draft) {
             return Ok(Some(obstacle));
         }
         Ok((!self.may_change_ticket(work, &draft.channel)?).then_some("この仕事のチケットではない"))
     }
 
-    /// The same for a text that is about to go out.
+    /// Why the user has to approve the draft whatever words the agent finds for it, without asking Linear.
+    pub fn obstacle(&self, work: i64, question: &NewQuestion) -> Result<Option<&'static str>> {
+        let draft = question.draft.as_ref().context("the question has no draft")?;
+        match self.obstacle_of_place(work, draft)? {
+            Some(obstacle) => Ok(Some(obstacle)),
+            None => obstacle_before(&self.connection, question, draft),
+        }
+    }
+
+    /// Why a text that is about to go out needs the approval after all.
     pub fn obstacle_now(&self, question: i64, text: &str) -> Result<Option<&'static str>> {
         let question = questions::get(&self.connection, question)?;
-        match &question.content.draft {
-            Some(draft) => self.obstacle(question.work, draft, text),
-            None => Ok(Some("下書きが無い")),
-        }
+        let Some(draft) = &question.content.draft else { return Ok(Some("下書きが無い")) };
+        let obstacle = self.obstacle_of_place(question.work, draft)?;
+        Ok(obstacle.or_else(|| may_call_person(text).then_some(CALLS_PERSON)))
     }
 
     /// Puts the draft on its way at once, or returns why the user has to approve it because of what came before.
@@ -265,7 +326,19 @@ mod tests {
         for text in [
             "@hana 確認しました",
             "＠hana 確認しました",
-            "mail: a@example.com",
+            "a@hana 確認しました",
+            "a@example.com を @hana が見た",
+            "sales@example.com@hana",
+            r"sales\@example.com",
+            "_@hana.sato_",
+            "@hana.sato",
+            "名前@example.com",
+            "sales＠example.com",
+            "sales&#64;example.com",
+            "sales@example。com",
+            "sales@.com",
+            "https://sales@example.com/a",
+            "sales@linear.app",
             "`@Test` を付けた",
             "&#64;hana",
             "&commat;hana",
@@ -290,25 +363,49 @@ mod tests {
         for text in [
             "dev で確かめた。\n\n1. 一覧を開く\n2. `a && b` を押す; 終わり",
             "https://linear.app/acme/issue/DEMO-1/export と http://localhost:3000/a?b=1&c=2 を見た",
+            "sales@example.com でログインした",
+            "「sales.a+1%b_c-d@mail.example.com」と、_b@example.com_ と <c@example.com> を使った。d@example.com.",
+            "https://example.com/list?mail=sales@example.com を開いた",
             "[PR](https://github.com/acme/app/pull/1) <u>下線</u> Vec<String> R&D",
         ] {
             assert!(!may_call_person(text), "{text}");
+            assert!(calling_parts(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn agent_hears_which_parts_may_call_a_person() {
+        let text = "a@example.com で入った。\n`@Test` を付け、 @hana と @hana に聞いた";
+        assert_eq!(calling_parts(text), ["`@Test`", "@hana"]);
+        // The sign reaches over two words.
+        assert_eq!(calling_parts("Done\n<A HREF = /hana>Hana</A>"), ["<A HREF = /hana>Hana</A>"]);
+        assert_eq!(calling_parts("<A\nHREF = /hana>Hana</A>"), ["<A\nHREF = /hana>Hana</A>"]);
+    }
+
+    #[test]
+    fn addresses_are_read_without_what_stands_around_them() {
+        let found = addresses;
+        assert_eq!(found("_a@example.com_、b.c+1@mail.example.com。"), ["a@example.com", "b.c+1@mail.example.com"]);
+        assert_eq!(found("@hana a@hana"), Vec::<&str>::new());
     }
 
     #[test]
     fn only_a_new_comment_on_a_ticket_of_the_work_goes_out() {
         let (_directory, mut ledger, work, _) = project();
         let obstacle = |ledger: &Ledger, change: &dyn Fn(&mut Draft)| {
-            let mut draft = comment("Done").draft.unwrap();
-            change(&mut draft);
-            ledger.obstacle(work, &draft, &draft.text).unwrap()
+            let mut question = comment("Done");
+            change(question.draft.as_mut().unwrap());
+            ledger.obstacle(work, &question).unwrap()
         };
         assert_eq!(obstacle(&ledger, &|_| {}), None);
         assert!(obstacle(&ledger, &|draft| draft.thread_ts = Some("c1".into())).unwrap().contains("返信"));
         assert!(obstacle(&ledger, &|draft| draft.service = Service::Slack).unwrap().contains("Slack"));
         assert!(obstacle(&ledger, &|draft| draft.service = Service::Github).unwrap().contains("GitHub"));
-        assert!(obstacle(&ledger, &|draft| draft.text = "@hana".into()).unwrap().contains("メンション"));
+        assert_eq!(
+            obstacle(&ledger, &|draft| draft.text = "@hana".into()),
+            None,
+            "the agent can write it in another way"
+        );
         assert!(obstacle(&ledger, &|draft| draft.channel = "DEMO-9".into()).unwrap().contains("この仕事"));
         ledger.add_project("Other", "Goal", &["DEMO-9".into()], Author::User, 1).unwrap();
         assert!(obstacle(&ledger, &|draft| draft.channel = "DEMO-9".into()).is_some(), "it belongs to another work");

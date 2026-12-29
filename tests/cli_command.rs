@@ -1035,7 +1035,7 @@ fn comment_on_an_own_ticket_needs_no_approval() {
         let work = ledger.add_project("Exports", "Everyone", &["DEMO-1".into()], author, 1).unwrap();
         (work, ledger.add_session(work, Path::new("/tmp"), 1).unwrap())
     };
-    let draft = |assignee: &'static str, text: &str| {
+    let draft = |assignee: &'static str, text: &str, calls_person: bool| {
         let (url, server) = answer_linear(assignee);
         let mut child = Command::new(env!("CARGO_BIN_EXE_hanabotti"))
             .arg("draft")
@@ -1049,29 +1049,37 @@ fn comment_on_an_own_ticket_needs_no_approval() {
             .spawn()
             .unwrap();
         let to = "https://linear.app/acme/issue/DEMO-1/how";
-        let input =
-            serde_json::json!({ "to": to, "text": text, "title": "Send?", "background": "Checked.", "blocks": null });
+        let input = serde_json::json!({ "to": to, "text": text, "title": "Send?", "background": "Checked.", "blocks": null, "calls_person": calls_person });
         child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
         let answer = json(&child.wait_with_output().unwrap());
         drop(server);
         answer
     };
-    let own = draft(r#"{"id":"u1"}"#, "Works on dev");
+    let own = draft(r#"{"id":"u1"}"#, "Works on dev", false);
     assert_eq!(own["needs_approval"], false, "{own}");
     let ledger = Ledger::open(&database).unwrap();
     let question = ledger.question(own["question"].as_i64().unwrap()).unwrap().unwrap();
     assert_eq!((question.work, question.answered_by), (work, Some(hanabotti::questions::AnsweredBy::Rule)));
-    for (assignee, text, reason) in [
-        (r#"{"id":"u2"}"#, "Works on qa", "担当"),
-        ("null", "Works on qa too", "担当"),
-        (r#"{"id":"u1"}"#, "@hana works", "メンション"),
-        (r#"{"id":"u1"}"#, "Works on dev", "同じ文"),
+    let with_address = draft(r#"{"id":"u1"}"#, "Signed in as sales@example.com", false);
+    assert_eq!(with_address["needs_approval"], false, "{with_address}");
+    let before = ledger.questions().unwrap().len();
+    let returned = draft(r#"{"id":"u1"}"#, "sales@example.com and @hana work", false);
+    assert_eq!((&returned["needs_rewrite"], &returned["question"]), (&true.into(), &serde_json::Value::Null));
+    assert_eq!(returned["found"], serde_json::json!(["@hana"]));
+    assert_eq!(ledger.questions().unwrap().len(), before, "the user sees nothing of it");
+    for (assignee, text, calls_person, reason) in [
+        (r#"{"id":"u2"}"#, "Works on qa", false, "担当"),
+        (r#"{"id":"u2"}"#, "@hana works on qa", false, "担当"),
+        ("null", "Works on qa too", false, "担当"),
+        (r#"{"id":"u1"}"#, "@hana works", true, "メンション"),
+        (r#"{"id":"u1"}"#, "Works on dev", false, "同じ文"),
     ] {
-        let answer = draft(assignee, text);
+        let answer = draft(assignee, text, calls_person);
         assert_eq!(answer["needs_approval"], true, "{text}: {answer}");
         assert!(answer["reason"].as_str().unwrap().contains(reason), "{text}: {answer}");
         let question = ledger.question(answer["question"].as_i64().unwrap()).unwrap().unwrap();
         assert_eq!(question.state, hanabotti::questions::QuestionState::Open);
+        assert_eq!(question.content.draft.unwrap().reason.as_deref(), answer["reason"].as_str());
     }
 }
 
@@ -1087,7 +1095,7 @@ fn answer_linear(assignee: &'static str) -> (String, std::thread::JoinHandle<()>
             let issue = format!(
                 r#"{{"identifier":"DEMO-1","title":"How","url":"https://linear.app/acme/issue/DEMO-1/how","assignee":{assignee}}}"#
             );
-            let body = format!(r#"{{"data":{{"viewer":{{"id":"u1"}},"issue":{issue}}}}}"#);
+            let body = format!(r#"{{"data":{{"viewer":{{"id":"u1"}},"users":{{"nodes":[]}},"issue":{issue}}}}}"#);
             let length = body.len();
             let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}");
         }
