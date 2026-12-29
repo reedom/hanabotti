@@ -1136,7 +1136,7 @@ mod tests {
     #[tokio::test]
     async fn address_of_a_person_in_the_workspace_needs_the_approval() {
         let mine = json!({ "data": { "viewer": { "id": "u1" }, "issue": { "identifier": "DEMO-1", "assignee": { "id": "u1" } } } });
-        let text = "Signed in as Sales@example.com, then b@example.com";
+        let text = "Signed in as Sales@example.com, then _b@example.com_";
         for (people, expected) in [
             (json!({ "data": { "users": { "nodes": [] } } }), None),
             (json!({ "data": { "users": { "nodes": [{ "id": "u2" }] } } }), Some("メールアドレスがある")),
@@ -1148,7 +1148,7 @@ mod tests {
             assert_eq!(obstacle.is_some(), expected.is_some(), "{people}: {obstacle:?}");
             assert!(obstacle.unwrap_or_default().contains(expected.unwrap_or_default()), "{people}");
             let is = |address: &str| json!({ "email": { "eqIgnoreCase": address } });
-            let wanted = json!({ "or": [is("Sales@example.com"), is("b@example.com")] });
+            let wanted = json!({ "or": [is("Sales@example.com"), is("_b@example.com"), is("b@example.com")] });
             assert_eq!(seen.lock().unwrap()[1]["filter"], wanted);
         }
         let (linear, seen) = linear(vec![("viewer", mine)]).await;

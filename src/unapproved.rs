@@ -37,6 +37,8 @@ fn addresses(text: &str) -> Vec<&str> {
     let address = |at: usize| {
         let (before, after) = (&text[..at], &text[at + 1..]);
         let local = &before[before.trim_end_matches(is_local).len()..];
+        // `o'hana@` and `a\.hana@` begin earlier, so nobody could tell whose they are.
+        let is_whole = !before[..before.len() - local.len()].ends_with(['\'', '\\']);
         let domain = &after[..after.find(|letter| !is_domain(letter)).unwrap_or(after.len())];
         // The end of a sentence.
         let domain = domain.trim_end_matches(['.', '-']);
@@ -45,22 +47,20 @@ fn addresses(text: &str) -> Vec<&str> {
             || local.ends_with(|letter: char| letter.is_ascii_alphanumeric());
         let is_host = domain.contains('.') && domain.split('.').all(|label| !label.is_empty());
         let end = at + 1 + domain.len();
-        (is_address && is_host && !text[end..].starts_with('@'))
-            .then(|| text[at - local.len()..end].trim_start_matches(['_', '.', '-', '%', '+']))
+        (is_address && is_whole && is_host && !text[end..].starts_with('@')).then(|| &text[at - local.len()..end])
     };
     text.match_indices('@').filter_map(|(at, _)| address(at)).collect()
 }
 
 /// The parts of the text that may call a person, for the agent to write in another way.
 pub fn calling_parts(text: &str) -> Vec<String> {
-    const LONGEST: usize = 100;
     if !may_call_person(text) {
         return vec![];
     }
     let calling = |parts: Vec<&str>| -> Vec<String> {
         let mut found: Vec<String> = vec![];
         for part in parts.into_iter().filter(|part| may_call_person(part)) {
-            let part: String = part.trim().chars().take(LONGEST).collect();
+            let part = part.trim().to_string();
             if !found.contains(&part) {
                 found.push(part);
             }
@@ -135,10 +135,16 @@ pub async fn obstacle_in_linear(linear: &Linear, ticket: &str, text: &str) -> Op
         Ok(false) => return Some("オーナーが担当のチケットではない".to_string()),
         Err(error) => return Some(format!("チケットの担当を確かめられなかった（{error:#}）")),
     }
-    let addresses = addresses(text);
+    let mut addresses = addresses(text);
     if addresses.is_empty() {
         return None;
     }
+    // `_a@example.com_` is either the address of `_a`, or that of `a` in italics.
+    let bare: Vec<&str> =
+        addresses.iter().map(|address| address.trim_start_matches(['_', '.', '-', '%', '+'])).collect();
+    addresses.extend(bare);
+    addresses.sort_unstable();
+    addresses.dedup();
     match linear.has_person_at(&addresses).await {
         Ok(false) => None,
         Ok(true) => Some("Linear のワークスペースにいる人のメールアドレスがある".to_string()),
@@ -330,6 +336,8 @@ mod tests {
             "a@example.com を @hana が見た",
             "sales@example.com@hana",
             r"sales\@example.com",
+            r"a\.sales@example.com",
+            "o'sales@example.com",
             "_@hana.sato_",
             "@hana.sato",
             "名前@example.com",
@@ -377,6 +385,9 @@ mod tests {
     fn agent_hears_which_parts_may_call_a_person() {
         let text = "a@example.com で入った。\n`@Test` を付け、 @hana と @hana に聞いた";
         assert_eq!(calling_parts(text), ["`@Test`", "@hana"]);
+        // Japanese has no spaces, so what counts can stand far behind the start of the part.
+        let long = format!("{}@hana", "確かめた。".repeat(50));
+        assert!(calling_parts(&long)[0].ends_with("@hana"));
         // The sign reaches over two words.
         assert_eq!(calling_parts("Done\n<A HREF = /hana>Hana</A>"), ["<A HREF = /hana>Hana</A>"]);
         assert_eq!(calling_parts("<A\nHREF = /hana>Hana</A>"), ["<A\nHREF = /hana>Hana</A>"]);
@@ -385,7 +396,7 @@ mod tests {
     #[test]
     fn addresses_are_read_without_what_stands_around_them() {
         let found = addresses;
-        assert_eq!(found("_a@example.com_、b.c+1@mail.example.com。"), ["a@example.com", "b.c+1@mail.example.com"]);
+        assert_eq!(found("_a@example.com_、b.c+1@mail.example.com。"), ["_a@example.com", "b.c+1@mail.example.com"]);
         assert_eq!(found("@hana a@hana"), Vec::<&str>::new());
     }
 
