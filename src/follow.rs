@@ -188,12 +188,13 @@ pub(crate) fn follow_sent(
     let about = draft.parent.as_ref().map_or(&draft.text, |parent| &parent.text);
     let title: String = about.trim().lines().next().unwrap_or_default().chars().take(TITLE_LENGTH).collect();
     let look_again = look_again::usual_day(connection, now)?;
-    // What the agent wrote about the conversation stays, except for a day that has come.
+    // What the agent wrote about the conversation stays. The day to look again does so until it has come, but not the day
+    // until which the user had to answer.
     connection.execute(
         "INSERT INTO threads (work, channel, thread_ts, title, turn, next, place, link, updated_at, waiting_since, due)
          VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (work, channel, thread_ts) DO UPDATE SET turn = excluded.turn, updated_at = excluded.updated_at,
-             due = iif(due > date(?8 / 1000, 'unixepoch', 'localtime'), due, excluded.due), is_looked_at = 0,
+             due = iif(turn = ?5 AND due > date(?8 / 1000, 'unixepoch', 'localtime'), due, excluded.due), is_looked_at = 0,
              waiting_since = coalesce(waiting_since, excluded.waiting_since)",
         params![
             question.work,
@@ -558,6 +559,22 @@ mod tests {
         assert!(post.is_own);
         scene.receive(&message("C1", "102.0", Some("100.0"), &config().self_user_id)).await;
         assert!(scene.inbox(0)[0].1.is_own);
+    }
+
+    #[tokio::test]
+    async fn sent_draft_keeps_the_day_to_look_again_but_not_the_one_of_the_user() {
+        let scene = scene(&[spot("C1", None, false)]);
+        for (ts, turn) in [("90.0", Turn::Me), ("91.0", Turn::Them)] {
+            let thread = spot("C9", Some(ts), false);
+            let talk =
+                projects::Talk { title: "The limit".into(), turn, next: String::new(), due: Some("2999-01-29".into()) };
+            scene.ledger.lock().unwrap().set_thread(scene.works[0].0, &thread, &talk, 80_000, 2).unwrap();
+            scene.arrive(scene.draft(0, &thread), "101.0");
+        }
+        let ledger = scene.ledger.lock().unwrap();
+        let days: Vec<_> = ledger.board().unwrap().remove(0).about.threads.into_iter().map(|one| one.due).collect();
+        assert!(days[0].as_deref().is_some_and(|day| day < "2999"), "{days:?}");
+        assert_eq!(days[1].as_deref(), Some("2999-01-29"));
     }
 
     #[tokio::test]
