@@ -4,7 +4,7 @@ import type { Step } from "./generated/Step";
 import type { Subagent } from "./generated/Subagent";
 import type { Task } from "./generated/Task";
 import type { WorkCard } from "./generated/WorkCard";
-import { endText, isFailing, isWithin, STEP_NAMES, STEPS } from "./labels";
+import { endText, hasEnded, isFailing, isWithin, STEP_NAMES, STEPS } from "./labels";
 import { choicesOf, ownRangeOf } from "./pullRows";
 import { type Wait, waitsOf, waitText } from "./waits";
 
@@ -68,7 +68,7 @@ export function stopOf(pull: PullCard, questions: Question[]): Stop {
   const merged = isWithin("merge", pull.done) ? pull.done : "merge";
   const done = pull.state === "merged" ? merged : "pull";
   const following = STEPS[STEPS.indexOf(done) + 1];
-  const isOver = pull.left !== null || pull.state === "closed" || (pull.state === "merged" && (!following || !isWithin(following, pull.reach) || !isWithin(following, pull.last)));
+  const isOver = hasEnded(pull) || pull.state === "closed" || (pull.state === "merged" && (!following || !isWithin(following, pull.reach) || !isWithin(following, pull.last)));
   const isTested = pull.state === "merged" || (pull.checks.length > 0 ? pull.checks.every(({ state }) => state === "passed") : pull.is_without_ci);
   const at = isTested && !isFailing(pull) && following && isWithin(following, pull.reach) ? following : done;
   const stop = (state: PullState, text: string, step = at): Stop => ({ pull, at: step, state, text, question: asked?.id ?? null });

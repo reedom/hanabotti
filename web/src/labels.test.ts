@@ -3,7 +3,7 @@ import type { CheckState } from "./generated/CheckState";
 import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { WorkCard } from "./generated/WorkCard";
-import { agentStateOf, ago, changeable, endOf, endOfAll, headline, isFinished, isSingle, limitText, linearUrl, mergeNote, pullLabels, pullUrl, silenceOf } from "./labels";
+import { agentStateOf, ago, changeable, endOf, endOfAll, headline, isFinished, isSingle, isStopped, limitText, linearUrl, mergeNote, pullLabels, pullUrl, silenceOf } from "./labels";
 
 function pull(changes: Partial<PullCard>, ...states: CheckState[]): PullCard {
   return {
@@ -77,9 +77,21 @@ const unseen = pull({ state: "merged", done: "qa", left: [], results: [{ step: "
 
 test("the end of the range shows what nobody has done yet", () => {
   expect(endOf(pull({}))).toBeNull();
-  expect(endOf(pull({ left: ["review", "merge", "dev", "qa"] }))).toEqual({ text: "PR の作成まで完了", note: "まだしていないこと: レビュー、マージ、dev の確認、QA の確認" });
+  expect(endOf(pull({ left: ["review", "merge", "dev", "qa"] }))).toEqual({ text: "PR 作成までで止まっている", note: "まだしていないこと: レビュー、マージ、dev の確認、QA の確認" });
   expect(endOf(pull({ state: "merged", done: "qa", left: [] }))).toEqual({ text: "QA の確認まで完了", note: null });
   expect(endOf(unseen)).toEqual({ text: "QA まで完了（環境では確かめていない）", note: null });
+  const merged = pull({ state: "merged", done: "merge", reach: "merge", left: ["dev", "qa"] });
+  expect(endOf(merged)?.text).toBe("マージまでで止まっている");
+  expect(endOf({ ...merged, last: "merge", left: [] })?.text).toBe("マージまで完了");
+  const dev = { ...merged, done: "dev" as const, reach: "dev" as const, left: ["qa" as const] };
+  expect(endOf({ ...dev, results: [{ step: "dev", is_ok: true, is_checked: false, text: "", unchecked: null, at: 0 }] })?.text).toBe("dev 確認までで止まっている（環境では確かめていない）");
+  expect(endOf(pull({ last: "pull", left: ["merge"] }))?.text).toBe("PR 作成までで止まっている");
+});
+
+test("one that the user has just let go further has not stopped", () => {
+  expect(endOf(pull({ reach: "qa", left: ["merge"] }))).toBeNull();
+  const merged = pull({ state: "merged", done: "merge", reach: "merge", left: ["dev", "qa"] });
+  expect([isStopped(merged), isStopped({ ...merged, reach: "qa" }), isStopped(pull({ state: "closed" }))]).toEqual([true, false, false]);
 });
 
 test("a work shows its end once every pull request is there", () => {
@@ -88,8 +100,9 @@ test("a work shows its end once every pull request is there", () => {
   expect(endOfAll([])).toBeNull();
   expect(endOfAll([pull({ state: "closed" })])).toBeNull();
   expect(endOfAll([made, pull({})])).toBeNull();
-  expect(endOfAll([made, pull({ left: ["review", "merge"] }), pull({ state: "closed" })])).toBe("PR 2 件が、作成まで完了。まだしていないこと: レビュー、マージ、dev の確認");
-  expect(endOfAll([made, merged])).toBe("PR 2 件が、それぞれの範囲まで完了。まだしていないこと: マージ、dev の確認");
+  expect(endOfAll([made, pull({ left: ["review", "merge"] }), pull({ state: "closed" })])).toBe("PR 2 件が、PR 作成までで止まっている。まだしていないこと: レビュー、マージ、dev の確認");
+  expect(endOfAll([made, merged])).toBe("PR 2 件が、それぞれの範囲で止まっている。まだしていないこと: マージ、dev の確認");
+  expect(endOfAll([made, pull({ state: "merged", done: "qa", left: [] })])).toBe("PR 2 件のうち 1 件が、PR 作成までで止まっている。まだしていないこと: マージ、dev の確認");
   expect(endOfAll([pull({ state: "merged", done: "qa", left: [] })])).toBe("PR 1 件が、QA の確認まで完了");
   expect(endOfAll([unseen, pull({ state: "merged", done: "qa", left: [] })])).toBe("PR 2 件が、それぞれの範囲まで完了。環境では確かめていない段階: QA");
 });

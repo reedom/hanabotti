@@ -2021,8 +2021,9 @@ li[data-kind="going"] .step-track {
   flex: none;
 }
 
+/* It has only what the words before it leave. */
 .pull-now > :last-child {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -2038,8 +2039,25 @@ li[data-kind="going"] .step-track {
   line-height: 20px;
 }
 
-.said {
+.said,
+.stopped-pull {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 8px;
+  min-width: 0;
   color: var(--text);
+}
+
+/* The button beside the words stays whole. */
+.said > :first-child,
+.stopped-pull > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.said > button,
+.stopped-pull > button {
+  flex: none;
 }
 
 .pull-now button.plain,

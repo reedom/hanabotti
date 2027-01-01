@@ -78,9 +78,17 @@ const isUnseen = (pull: PullCard, step: Step) => pull.results.some((result) => r
 
 const ENVIRONMENTS: Partial<Record<Step, string>> = { dev: "dev", qa: "QA" };
 
+/** Nothing moves it until the user lets it go further. While a wider range is on its way, `left` is still the old one. */
+export const hasEnded = (pull: PullCard) => pull.left !== null && (isWithin(pull.reach, pull.done) || isWithin(pull.last, pull.done));
+
+/** Whether it has steps left after its range. An open one always has, because somebody has to merge it. */
+export const isStopped = (pull: PullCard, done: Step = pull.done) =>
+  pull.state === "open" ? hasEnded(pull) : pull.state === "merged" && isWithin(pull.reach, done) && !isWithin(pull.last, done);
+
 /** How far it went. Without a look at the environment, the check itself did not take place. */
 export function endText(pull: PullCard, done: Step = pull.done): string {
-  if (pull.state === "open" || done === "pull") return "PR の作成まで完了";
+  if (isStopped(pull, done)) return `${STEP_NAMES[done]}までで止まっている${isUnseen(pull, done) ? "（環境では確かめていない）" : ""}`;
+  if (done === "pull") return "PR の作成まで完了";
   return isUnseen(pull, done) ? `${ENVIRONMENTS[done]} まで完了（環境では確かめていない）` : `${END_NAMES[done]}まで完了`;
 }
 
@@ -91,21 +99,23 @@ const unseenNote = (pulls: PullCard[]) => {
 
 /** What a pull request at the end of its range shows. A failure or a new commit takes it back. */
 export function endOf(pull: PullCard): { text: string; note: string | null } | null {
-  if (pull.left === null) return null;
+  if (pull.left === null || !hasEnded(pull)) return null;
   return { text: endText(pull), note: leftNote(pull.left) };
 }
 
 /** One line for all of them, once every one is at the end of its range. */
 export function endOfAll(pulls: PullCard[]): string | null {
   const going = pulls.filter(({ state }) => state !== "closed");
-  const left = going.map((pull) => pull.left);
-  if (going.length === 0 || !left.every((one) => one !== null)) return null;
-  const steps = new Set(going.map(({ done }) => done));
+  if (going.length === 0 || !going.every(hasEnded)) return null;
+  const stopped = going.filter((pull) => isStopped(pull));
+  const steps = new Set((stopped.length > 0 ? stopped : going).map(({ done }) => done));
   const [step] = steps.size === 1 ? steps : [];
-  const unseen = unseenNote(going);
+  const notes = [unseenNote(going), leftNote((Object.keys(LEFT_NAMES) as Left[]).filter((one) => going.some(({ left }) => left?.includes(one))))];
   const end = step && !going.some((pull) => isUnseen(pull, step)) ? END_NAMES[step] : "それぞれの範囲";
-  const notes = [unseen, leftNote((Object.keys(LEFT_NAMES) as Left[]).filter((one) => left.some((some) => some.includes(one))))];
-  return [`PR ${going.length} 件が、${end}まで完了`, ...notes.filter((note) => note !== null)].join("。");
+  const stop = `${step ? `${STEP_NAMES[step]}まで` : "それぞれの範囲"}で止まっている`;
+  const some = stopped.length < going.length ? `のうち ${stopped.length} 件` : "";
+  const text = stopped.length > 0 ? `PR ${going.length} 件${some}が、${stop}` : `PR ${going.length} 件が、${end}まで完了`;
+  return [text, ...notes.filter((note) => note !== null)].join("。");
 }
 
 // The labels of the pull request, the question or the range already name the other reasons.

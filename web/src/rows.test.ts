@@ -59,7 +59,7 @@ describe("いまの一言", () => {
     expect(said({ ...calm, tasks: [] })).toEqual(["返信を待っている", "やり取り 1"]);
     expect(said({ pulls: [pull(1, false)] })).toEqual(["", "PR 1 件のマージを待っている"]);
     const made = { ...pull(1, false), done: "pull", left: ["merge"] } as PullCard;
-    expect(said({ pulls: [made], threads: [thread(1, "them")] })).toEqual(["", "PR 1 件が、作成まで完了。まだしていないこと: マージ"]);
+    expect(said({ pulls: [made], threads: [thread(1, "them")] })).toEqual(["", "PR 1 件が、PR 作成までで止まっている。まだしていないこと: マージ"]);
     expect(said({ pulls: [made, pull(2, false)] })).toEqual(["", "PR 1 件のマージを待っている"]);
     expect(said({ tasks: [task(1, "stopped")] })).toBeNull();
   });
