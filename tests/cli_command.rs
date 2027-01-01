@@ -681,6 +681,9 @@ fn concierge_keeps_its_own_conversations_up_to_date() {
     let waiting = set(r#"{"title": "Limit", "turn": "them", "due": "2999-01-06"}"#);
     assert_eq!((&waiting["turn"], &waiting["due"]), (&"them".into(), &"2999-01-06".into()));
     assert!(waiting["id"].is_i64() && waiting["link"].is_string());
+    let of_another = ["thread", "set", "https://acme.slack.com/archives/C1/p100000001", "--work", "1"];
+    let refused = run_with_input(&database, Some(session), &of_another, r#"{"title": "Limit", "turn": "me"}"#);
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("only their own work"));
     assert_eq!(set(r#"{"title": "Limit", "turn": "done"}"#)["turn"], "done");
 }
 

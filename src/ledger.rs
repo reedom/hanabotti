@@ -640,7 +640,7 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     if found < 62 {
         look_again::migrate(&transaction)?;
     }
-    if found < 63 {
+    if found == 62 {
         look_again::ask_again(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;

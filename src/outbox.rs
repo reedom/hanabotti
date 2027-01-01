@@ -458,6 +458,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn draft_from_before_waits_for_an_answer() {
+        let (_directory, ledger, _, question) = drafted();
+        let sql = "UPDATE questions SET content = json_remove(content, '$.draft.expects_reply') WHERE id = ?1";
+        ledger.connection.execute(sql, [question]).unwrap();
+        assert!(ledger.question(question).unwrap().unwrap().content.draft.unwrap().expects_reply);
+    }
+
+    #[test]
     fn approved_text_goes_out_once_and_as_the_user_wrote_it() {
         let (_directory, mut ledger, session, question) = drafted();
         assert_eq!(ledger.begin_send().unwrap(), None);
