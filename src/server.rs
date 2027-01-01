@@ -1228,7 +1228,7 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
     }
     for (work, name, finish) in ledger.finished_works()? {
         // Where the buttons are that let them go on.
-        let page = if finish.stopped > 0 { Some(ledger.page_of_pulls(work)?) } else { None };
+        let page = if finish.stopped > 0 { ledger.page_of_pulls(work)? } else { None };
         if send(finish_body(work, &name, &finish, page)) {
             ledger.mark_finish_notified(work)?;
         }
@@ -2579,7 +2579,7 @@ mod tests {
                 "PR は、マージまでで止まっています。まだしていないこと: dev の確認、QA の確認"
             )
         );
-        assert_eq!(sent[0].page.as_deref(), Some("/"), "its row has the buttons");
+        assert_eq!(sent[0].page, None, "a click shows the list, where its row has the buttons");
         assert_eq!(notices(&fixture, 900_000), []);
         assert_eq!(fixture.list("/api/board").await["attention"], 0);
         let said = |finish: &Finish| {

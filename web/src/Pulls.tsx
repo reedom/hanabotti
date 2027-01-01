@@ -237,7 +237,7 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges
         {kind === "going" && (
           <p className="pull-now">
             {said}
-            {!said && !isEnded && all !== null && ownRangeOf(pull) && <b className="own-range">{ownRangeOf(pull)}</b>}
+            {!said && !stop && !isEnded && all !== null && ownRangeOf(pull) && <b className="own-range">{ownRangeOf(pull)}</b>}
             {stop}
             {!said && !stop && !isEnded && chosenRangeOf(pull, all) === null && <span>自動で進むのは {STEP_NAMES[pull.reach]}まで</span>}
             {asked && <Asking question={asked.id} />}

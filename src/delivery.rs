@@ -857,8 +857,8 @@ impl Ledger {
         Ok(finished)
     }
 
-    /// Where the user lets the pull requests of a work go further. Those of a single work are in its row.
-    pub fn page_of_pulls(&self, work: i64) -> Result<String> {
+    /// Where the user lets the pull requests of a work go further. Those of a single work are in the list of works.
+    pub fn page_of_pulls(&self, work: i64) -> Result<Option<String>> {
         let home: Option<i64> = self
             .connection
             .query_row(
@@ -867,7 +867,7 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(home.map_or("/".to_string(), |home| format!("/projects/{home}?page=pulls")))
+        Ok(home.map(|home| format!("/projects/{home}?page=pulls")))
     }
 
     pub fn mark_finish_notified(&mut self, work: i64) -> Result<()> {
@@ -1501,6 +1501,22 @@ mod tests {
         assert_eq!(heard(&mut ledger), []);
         finish_one(&mut ledger, 3);
         assert_eq!(heard(&mut ledger)[0].count, 3);
+    }
+
+    #[test]
+    fn pulls_of_a_build_are_on_the_page_of_its_project() {
+        let (_directory, ledger, project, _) = crate::build::tests::building();
+        let build: i64 = ledger
+            .connection
+            .query_row("SELECT id FROM works WHERE project = ?1", [project], |row| row.get(0))
+            .unwrap();
+        let page = Some(format!("/projects/{project}?page=pulls"));
+        assert_eq!(ledger.page_of_pulls(build).unwrap(), page);
+        assert_eq!(ledger.page_of_pulls(project).unwrap(), page);
+        ledger.connection.execute("UPDATE works SET project = NULL WHERE id = ?1", [build]).unwrap();
+        assert_eq!(ledger.page_of_pulls(build).unwrap(), Some(format!("/projects/{build}?page=pulls")));
+        let (_directory, ledger, _) = started();
+        assert_eq!(ledger.page_of_pulls(1).unwrap(), None);
     }
 
     #[test]
