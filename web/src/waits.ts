@@ -1,3 +1,4 @@
+import { daysText } from "./awaited";
 import type { Awaited } from "./generated/Awaited";
 import type { Step } from "./generated/Step";
 import type { Task } from "./generated/Task";
@@ -26,8 +27,10 @@ function waitOf(awaited: Awaited, now: number): Wait {
     }
     case "pull":
       return { name: `PR ${awaited.repo.split("/")[1]}#${awaited.number}`, href: pullUrl(awaited), rest: NEXT_NAMES[awaited.next] };
-    case "thread":
-      return { name: `「${awaited.title}」`, href: `?page=talks#thread-${awaited.id}`, rest: "の返事" };
+    case "thread": {
+      const days = daysText(awaited.waiting_since, now);
+      return { name: `「${awaited.title}」`, href: `?page=talks#thread-${awaited.id}`, rest: `の返事${days ? `（${days}）` : ""}` };
+    }
     case "date":
       return { name: dateText(awaited.date, now), href: null, rest: "" };
     case "other":

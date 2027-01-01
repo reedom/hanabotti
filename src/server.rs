@@ -176,6 +176,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/usage", get(show_usage))
         .route("/api/present", post(note_present))
         .route("/api/away/read", post(read_away))
+        .route("/awaited", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
         .route("/usage", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
         .route("/pulls/{owner}/{name}/{number}", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
         .route("/api/explanation", get(show_explanation))
