@@ -181,17 +181,18 @@ pub(crate) fn follow_sent(
         link: if link.is_empty() { draft.link.clone() } else { link.to_string() },
         is_direct: draft.is_direct,
     };
-    projects::watch(connection, question.work, &spot, ts.map_or(approved_at, sent_at))?;
+    let since = ts.map_or(approved_at, sent_at);
+    projects::watch(connection, question.work, &spot, since)?;
     let Some(thread_ts) = &spot.thread_ts else { return Ok(()) };
     let about = draft.parent.as_ref().map_or(&draft.text, |parent| &parent.text);
     let title: String = about.trim().lines().next().unwrap_or_default().chars().take(TITLE_LENGTH).collect();
     // What the agent wrote about the conversation stays.
     connection.execute(
         "INSERT INTO threads (work, channel, thread_ts, title, turn, next, place, link, updated_at, waiting_since)
-         VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?8)
+         VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9)
          ON CONFLICT (work, channel, thread_ts) DO UPDATE SET turn = excluded.turn, updated_at = excluded.updated_at,
              waiting_since = coalesce(waiting_since, excluded.waiting_since)",
-        params![question.work, spot.channel, thread_ts, title, Turn::Them, spot.place, spot.link, now],
+        params![question.work, spot.channel, thread_ts, title, Turn::Them, spot.place, spot.link, now, since],
     )?;
     Ok(())
 }
@@ -451,7 +452,7 @@ mod tests {
 
         fn arrive(&self, question: i64, ts: &str) {
             let sent = Sent { ts: ts.into(), link: "sent link".into() };
-            self.ledger.lock().unwrap().finish_send(question, &Ok(sent), 4).unwrap();
+            self.ledger.lock().unwrap().finish_send(question, &Ok(sent), 200_000).unwrap();
         }
 
         /// Reads the notice that the draft was sent.
@@ -560,6 +561,8 @@ mod tests {
         scene.ledger.lock().unwrap().read_inbox(scene.works[0].1, NOW).unwrap();
         scene.receive(&message("C8", "105.0", Some("101.0"), "U1")).await;
         assert_eq!(scene.inbox(0).len(), 1);
+        let thread = scene.ledger.lock().unwrap().board().unwrap().remove(0).about.threads.remove(1);
+        assert_eq!(thread.waiting_since, None, "it came before the user found the message in Slack");
     }
 
     #[tokio::test]
