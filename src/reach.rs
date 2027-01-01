@@ -9,6 +9,7 @@ use crate::history;
 use crate::ledger::{Ledger, PullKey};
 use crate::projects::{TaskState, WorkKind};
 use crate::questions::Refused;
+use crate::range;
 
 /// A task without a reach goes as far as its work.
 const CHANGES: &str = "
@@ -230,6 +231,7 @@ impl Ledger {
             if let Err(refused) = change(&transaction, pull, reach, *by, now)? {
                 return Ok(Err(refused));
             }
+            range::forget_pull(&transaction, work_of(&transaction, pull)?, pull)?;
         }
         transaction.commit()?;
         Ok(Ok(()))
@@ -272,6 +274,7 @@ impl Ledger {
             return Ok(Err(Refused::Invalid("この作業には PR ができています。範囲は PR で選んでください")));
         }
         transaction.execute("UPDATE tasks SET reach = ?2 WHERE id = ?1", params![task, reach])?;
+        range::forget_task(&transaction, work, task)?;
         transaction.commit()?;
         Ok(Ok(()))
     }

@@ -6,6 +6,7 @@ import type { Limit } from "./Limit";
 import type { LinearState } from "./LinearState";
 import type { Posted } from "./Posted";
 import type { Question } from "./Question";
+import type { RepositoryStop } from "./RepositoryStop";
 import type { Step } from "./Step";
 import type { Stopped } from "./Stopped";
 import type { TalkCount } from "./TalkCount";
@@ -67,6 +68,10 @@ parallel_tasks: number,
  * How far the works go that begin from now on without a question to the user.
  */
 first_reach: Step, 
+/**
+ * Where new pull requests of a work stop earlier because of the settings, whatever the user chose for the work.
+ */
+repository_stops: Array<RepositoryStop>, 
 /**
  * Whether this is the hanabotti for trying things out.
  */

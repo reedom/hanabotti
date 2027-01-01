@@ -20,13 +20,20 @@ export function Narrowed({ work, range, onError }: { work: number; range: Range;
   );
 }
 
+/** The settings of a repository count more than what the user chose for the work. */
+export function EarlierStops({ work, range, board }: { work: number; range: Range; board: BoardBody | null }) {
+  const earlier = board?.repository_stops.filter((stop) => stop.work === work && STEPS.indexOf(stop.reach) < STEPS.indexOf(range.reach)) ?? [];
+  return earlier.map(({ repo, reach }) => <p key={repo}>{repo} に作る PR は、設定により {STEP_NAMES[reach]}まで</p>);
+}
+
 /** How far all of a project or of a work of its own goes, also before its build starts. */
-export function WorkRange({ work, range, onError }: { work: number; range: Range; onError: OnError }) {
+export function WorkRange({ work, range, board, onError }: { work: number; range: Range; board: BoardBody | null; onError: OnError }) {
   const [shown, pick] = useWish<Step>(range.reach, (reach) => sendReaches([], { work: { id: work, reach } }), onError);
   return (
     <>
       <p>自動で進む範囲: {STEP_NAMES[shown]}まで</p>
       {isInApp() && <div className="reach-all"><Segments name="自動で進む範囲" options={reachOptions(STEPS)} value={shown} onPick={pick} /></div>}
+      <EarlierStops work={work} range={range} board={board} />
       <Narrowed work={work} range={range} onError={onError} />
     </>
   );
@@ -45,7 +52,7 @@ export function RangeCard({ work: id, board, onError }: { work: number; board: B
         <a href={`/projects/${id}`}>{name}</a>
         <span className="muted">{ended ? "終えた" : range?.has_started ? "実装を始めた" : "実装はまだ始まっていない"}</span>
       </p>
-      {range && <WorkRange work={id} range={range} onError={onError} />}
+      {range && <WorkRange work={id} range={range} board={board} onError={onError} />}
     </section>
   );
 }

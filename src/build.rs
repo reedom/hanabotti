@@ -30,6 +30,7 @@ pub struct StartedBuild {
     /// Of the project.
     pub name: String,
     pub reach: Step,
+    pub folder: PathBuf,
 }
 
 const LONG_TASK_MS: i64 = 3 * 60 * 60 * 1000;
@@ -820,11 +821,19 @@ impl Ledger {
     /// The builds that started without a question and that the user has not heard about.
     pub fn started_builds(&self) -> Result<Vec<StartedBuild>> {
         let mut statement = self.connection.prepare(
-            "SELECT works.id, projects.id, projects.name, works.reach FROM works JOIN works AS projects ON projects.id = works.project
+            "SELECT works.id, projects.id, projects.name, works.reach,
+                 (SELECT cwd FROM sessions WHERE work = works.id ORDER BY id DESC LIMIT 1)
+             FROM works JOIN works AS projects ON projects.id = works.project
              WHERE works.is_start_notified = 0 AND works.removed_at IS NULL AND works.closed_at IS NULL ORDER BY works.id",
         )?;
         let builds = statement.query_map([], |row| {
-            Ok(StartedBuild { build: row.get(0)?, project: row.get(1)?, name: row.get(2)?, reach: row.get(3)? })
+            Ok(StartedBuild {
+                build: row.get(0)?,
+                project: row.get(1)?,
+                name: row.get(2)?,
+                reach: row.get(3)?,
+                folder: PathBuf::from(row.get::<_, String>(4)?),
+            })
         })?;
         Ok(builds.collect::<rusqlite::Result<_>>()?)
     }
@@ -1178,7 +1187,11 @@ impl Ledger {
         let chosen = chosen.context("only a build can add a pull request without --like")?;
         let (chosen, by) = reach::reach_of_new(&transaction, work, &new.pull, tasks, chosen)?;
         delivery::require_newer(&transaction, work, &new.pull, created_at)?;
-        insert_pull(&transaction, work, &NewPull { reach: chosen.min(new.reach), by, ..new.clone() })?;
+        let reach = chosen.min(new.reach);
+        insert_pull(&transaction, work, &NewPull { reach, by, ..new.clone() })?;
+        if by == reach::ReachBy::Work {
+            range::note_new(&transaction, work, &new.pull, reach, new.reach)?;
+        }
         set_order(&transaction, work, &new.pull, after)?;
         history::set_tasks(&transaction, work, &new.pull, tasks)?;
         transaction.commit()?;
@@ -2057,7 +2070,7 @@ pub(crate) mod tests {
         assert_eq!(ledger.board().unwrap()[1].pulls[0].reach, Step::Merge, "a later choice leaves it alone");
         assert_eq!(
             ledger.started_builds().unwrap(),
-            [StartedBuild { build, project, name: "Exports".into(), reach: Step::Merge }]
+            [StartedBuild { build, project, name: "Exports".into(), reach: Step::Merge, folder: "/w/app".into() }]
         );
         assert!(begin(&mut ledger).is_err());
         assert!(ledger.start_unasked_build(build, &plan, "a", 4).is_err(), "only a project has a build");

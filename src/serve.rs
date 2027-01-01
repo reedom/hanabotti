@@ -26,6 +26,7 @@ use crate::moving::Lookout;
 use crate::notifier::Outages;
 use crate::outbox::{self, Approved, PostError, Posting, Sent, Service};
 use crate::place;
+use crate::repository_stops::RepositoryStops;
 use crate::routing;
 use crate::server::{self, AppState, Push};
 use crate::slack::api::{SlackApi, SlackError, TRIAL_URL_VARIABLE};
@@ -96,6 +97,7 @@ pub(crate) async fn serve(config: Config, listener: TcpListener, controls: Route
         installed_claude,
         linear_workspace: config.linear_workspace.clone(),
         parallel_tasks: config.parallel_tasks,
+        repository_stops: Arc::new(RepositoryStops::new(&config.repositories)),
         slack: slack.subscribe(),
         pushes: broadcast::channel(256).0,
         app_clients: Arc::default(),

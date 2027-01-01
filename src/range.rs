@@ -60,7 +60,6 @@ struct Narrowing {
     to: Step,
     wish: Step,
     words: String,
-    /// All that were open, also those that stopped earlier already, which must not go further when the user has it back.
     pulls: Vec<Shortened<PullKey>>,
     tasks: Vec<Shortened<i64>>,
 }
@@ -139,11 +138,50 @@ pub(crate) fn of_new_build(connection: &Connection, project: i64) -> Result<Step
     chosen.map_or_else(|| first_reach(connection), Ok)
 }
 
-/// How far a new pull request goes at most because an agent made the work shorter, whatever it is like.
-pub(crate) fn limit_of_new(connection: &Connection, work: i64) -> Result<Option<Step>> {
+fn narrowing_of(connection: &Connection, work: i64) -> Result<Option<(i64, Narrowing)>> {
     let sql = "SELECT coalesce(project, id) FROM works WHERE id = ?1";
     let owner = connection.query_row(sql, [work], |row| row.get(0))?;
-    Ok(whole(connection, owner)?.and_then(|whole| whole.narrowing).map(|narrowing| narrowing.wish))
+    Ok(whole(connection, owner)?.and_then(|whole| whole.narrowing).map(|narrowing| (owner, narrowing)))
+}
+
+fn keep_narrowing(connection: &Connection, owner: i64, narrowing: &Narrowing) -> Result<()> {
+    let sql = "UPDATE works SET narrowing = ?2 WHERE id = ?1";
+    connection.execute(sql, params![owner, serde_json::to_string(narrowing)?])?;
+    Ok(())
+}
+
+/// How far a new pull request goes at most because an agent made the work shorter, whatever it is like.
+pub(crate) fn limit_of_new(connection: &Connection, work: i64) -> Result<Option<Step>> {
+    Ok(narrowing_of(connection, work)?.map(|(_, narrowing)| narrowing.wish))
+}
+
+/// How far it goes when the user takes back what an agent made shorter.
+pub(crate) fn reach_before(connection: &Connection, work: i64, pull: &PullKey, reach: Step) -> Result<Step> {
+    let narrowing = narrowing_of(connection, work)?;
+    let noted = narrowing.and_then(|(_, narrowing)| narrowing.pulls.into_iter().find(|one| one.of == *pull));
+    Ok(noted.filter(|one| one.to == reach).map_or(reach, |one| one.from))
+}
+
+/// A new pull request that follows the work. `most` is how far it would go if nothing else ended earlier, so that it
+/// does not pass the settings of its repository when the user has the rest back.
+pub(crate) fn note_new(connection: &Connection, work: i64, pull: &PullKey, reach: Step, most: Step) -> Result<()> {
+    let Some((owner, mut narrowing)) = narrowing_of(connection, work)? else { return Ok(()) };
+    note(&mut narrowing.pulls, pull.clone(), most.min(narrowing.from).max(reach), reach);
+    keep_narrowing(connection, owner, &narrowing)
+}
+
+/// The user has chosen for this one since, even if that is where it stopped already.
+pub(crate) fn forget_pull(connection: &Connection, work: i64, pull: &PullKey) -> Result<()> {
+    let Some((owner, mut narrowing)) = narrowing_of(connection, work)? else { return Ok(()) };
+    narrowing.pulls.retain(|one| one.of != *pull);
+    keep_narrowing(connection, owner, &narrowing)
+}
+
+/// The same for a task.
+pub(crate) fn forget_task(connection: &Connection, work: i64, task: i64) -> Result<()> {
+    let Some((owner, mut narrowing)) = narrowing_of(connection, work)? else { return Ok(()) };
+    narrowing.tasks.retain(|one| one.of != task);
+    keep_narrowing(connection, owner, &narrowing)
 }
 
 /// The cards of a thread, the earliest first.
@@ -223,12 +261,8 @@ impl Ledger {
                     transaction.execute(sql, params![task.of, task.from, task.to])?;
                 }
                 let wish_for = |(pull, reach, by): (PullKey, Step, ReachBy)| {
-                    let wish = match narrowing.pulls.iter().find(|one| one.of == pull) {
-                        Some(one) => (one.to == reach).then_some(one.from),
-                        // It came later and followed the work.
-                        None => (by == ReachBy::Work && reach == narrowing.to).then_some(narrowing.from),
-                    };
-                    wish.map(|wish| (pull, wish, by))
+                    let noted = narrowing.pulls.iter().find(|one| one.of == pull && one.to == reach);
+                    noted.map(|one| (pull, one.from, by))
                 };
                 unmerged_pulls(&transaction, &whole)?.into_iter().filter_map(wish_for).collect()
             }
@@ -272,7 +306,6 @@ impl Ledger {
         }
         let to = whole.reach.min(wish);
         set_whole(&transaction, &whole, to)?;
-        let is_first = whole.narrowing.is_none();
         let mut narrowing = whole.narrowing.unwrap_or_else(|| Narrowing {
             from: whole.reach,
             to,
@@ -287,9 +320,7 @@ impl Ledger {
                 bring(&transaction, &pull, lower, by, now)?
                     .map_err(|_| anyhow::anyhow!("the range of {pull} cannot change"))?;
             }
-            // One that came after the first time follows the work, also when the user has it back.
-            let follows = by == ReachBy::Work && reach == whole.reach;
-            if is_first || !follows || narrowing.pulls.iter().any(|one| one.of == pull) {
+            if lower < reach {
                 note(&mut narrowing.pulls, pull, reach, lower);
             }
         }
@@ -297,9 +328,10 @@ impl Ledger {
             transaction.execute("UPDATE tasks SET reach = ?2 WHERE id = ?1", params![task, wish])?;
             note(&mut narrowing.tasks, task, reach, wish);
         }
+        // A second time may only be about what the user let go further since.
+        let wish = narrowing.wish.min(wish);
         narrowing = Narrowing { to, wish, words: words.to_string(), ..narrowing };
-        let sql = "UPDATE works SET narrowing = ?2 WHERE id = ?1";
-        transaction.execute(sql, params![whole.work, serde_json::to_string(&narrowing)?])?;
+        keep_narrowing(&transaction, whole.work, &narrowing)?;
         transaction.commit()?;
         Ok(())
     }
@@ -480,10 +512,35 @@ mod tests {
         let (_directory, mut ledger, builder) = with_pulls();
         ledger.narrow(PROJECT, Step::Pull, "stop", 3).unwrap();
         ledger.set_reaches(&[own(1, Step::Merge), own(3, Step::Merge)], 4).unwrap().unwrap();
-        let new = NewPull { reach: Step::Pull, last: LastStep::of_repository(Step::Qa), ..NewPull::new(pull(4), None) };
+        let new = NewPull { reach: Step::Qa, last: LastStep::of_repository(Step::Qa), ..NewPull::new(pull(4), None) };
         ledger.add_build_pull(builder, &new, "2026-01-01T00:00:00Z", &[], &[]).unwrap();
         ledger.set_range(PROJECT, None, 5).unwrap().unwrap();
         assert_eq!(reaches(&ledger), [Step::Merge, Step::Qa, Step::Merge, Step::Qa]);
+    }
+
+    #[test]
+    fn taking_it_back_keeps_to_the_settings_and_to_the_same_choice() {
+        let (_directory, mut ledger, builder) = with_pulls();
+        ledger.narrow(PROJECT, Step::Pull, "stop", 3).unwrap();
+        let last = LastStep::of_repository(Step::Qa);
+        let careful = NewPull { reach: Step::Pull, last: last.clone(), ..NewPull::new(pull(4), None) };
+        ledger.add_build_pull(builder, &careful, "2026-01-01T00:00:00Z", &[], &[]).unwrap();
+        ledger.add_pull_like(builder, &pull(5), last.clone(), "2026-01-01T00:00:00Z", &pull(1), &[]).unwrap();
+        ledger.add_pull_like(builder, &pull(6), last, "2026-01-01T00:00:00Z", &pull(4), &[]).unwrap();
+        ledger.set_reaches(&[own(3, Step::Pull)], 4).unwrap().unwrap();
+        ledger.set_range(PROJECT, None, 5).unwrap().unwrap();
+        assert_eq!(reaches(&ledger), [Step::Qa, Step::Qa, Step::Pull, Step::Pull, Step::Qa, Step::Pull]);
+    }
+
+    #[test]
+    fn second_time_does_not_let_new_ones_go_further() {
+        let (_directory, mut ledger, builder) = with_pulls();
+        ledger.narrow(PROJECT, Step::Pull, "stop", 3).unwrap();
+        ledger.set_reaches(&[own(3, Step::Qa)], 4).unwrap().unwrap();
+        ledger.narrow(PROJECT, Step::Merge, "merge only", 5).unwrap();
+        let last = LastStep::of_repository(Step::Qa);
+        ledger.add_pull_like(builder, &pull(4), last, "2026-01-01T00:00:00Z", &pull(3), &[]).unwrap();
+        assert_eq!(reaches(&ledger), [Step::Pull, Step::Pull, Step::Merge, Step::Pull]);
     }
 
     #[test]

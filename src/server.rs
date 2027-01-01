@@ -44,6 +44,7 @@ use crate::questions::{Answer, Question, QuestionKind, QuestionState, Refused};
 use crate::quotes::Quote;
 use crate::reach::{ReachBy, ReachChange};
 use crate::replies::{Conversation, QuietReplies, Reply, Unseen, Window};
+use crate::repository_stops::{RepositoryStop, RepositoryStops};
 use crate::resume::Stage;
 use crate::search::{Found, FoundKind, Search};
 use crate::serve::now_ms;
@@ -99,6 +100,7 @@ pub struct AppState {
     pub installed_claude: watch::Receiver<Option<String>>,
     pub linear_workspace: Option<String>,
     pub parallel_tasks: usize,
+    pub repository_stops: Arc<RepositoryStops>,
     pub slack: watch::Receiver<ConnectionState>,
     /// Missed messages could not be fetched, so the list may be incomplete.
     pub is_incomplete: watch::Receiver<bool>,
@@ -433,6 +435,8 @@ struct BoardBody {
     parallel_tasks: usize,
     /// How far the works go that begin from now on without a question to the user.
     first_reach: Step,
+    /// Where new pull requests of a work stop earlier because of the settings, whatever the user chose for the work.
+    repository_stops: Vec<RepositoryStop>,
     /// Whether this is the hanabotti for trying things out.
     is_trial: bool,
     /// The name of the app with the tabs of the agents.
@@ -449,7 +453,7 @@ fn attention(items: &[Item]) -> usize {
 }
 
 async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, ApiError> {
-    let (works, closed, questions, lessons, talks, unseen, stopped, limits, away, first_reach) = {
+    let (works, closed, questions, lessons, talks, unseen, stopped, limits, away, first_reach, folders) = {
         let ledger = state.ledger.lock().expect("no panics while locked");
         (
             ledger.board()?,
@@ -462,8 +466,10 @@ async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, Ap
             ledger.limits(now_ms())?,
             ledger.away()?,
             ledger.first_reach()?,
+            ledger.build_folders()?,
         )
     };
+    let repository_stops = state.repository_stops.of_works(&works, &folders);
     let attention = attention(&state.store.lock().expect("no panics while locked").items(false)?);
     let github = if state.is_github_failing() { GithubState::Failing } else { GithubState::Ok };
     let linear = *state.linear.borrow();
@@ -485,6 +491,7 @@ async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, Ap
         installed_claude: state.installed_claude.borrow().clone(),
         parallel_tasks: state.parallel_tasks,
         first_reach,
+        repository_stops,
         is_trial: state.is_trial,
         terminal: state.terminal.as_ref().map_or("Rex", Chosen::name),
         terminal_trouble: state.terminal_trouble.borrow().clone(),
@@ -1201,10 +1208,16 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
             ledger.mark_restart_notified(session)?;
         }
     }
-    for StartedBuild { build, project, name, reach } in ledger.started_builds()? {
+    for StartedBuild { build, project, name, reach, folder } in ledger.started_builds()? {
+        let stop = state.repository_stops.in_folder(&folder).filter(|stop| stop.reach < reach);
+        let end = stop.as_ref().map_or(reach, |stop| stop.reach);
+        let body = match &stop {
+            Some(stop) => format!("{} の設定で、そこで止まる。選んである範囲は {}まで", stop.repo, reach.short_name()),
+            None => "自動で進む範囲は、案件の画面で変えられる".to_string(),
+        };
         let notice = NoticeBody {
-            title: format!("実装を始めた（{}まで） {name}", reach.short_name()),
-            body: "自動で進む範囲は、案件の画面で変えられる".to_string(),
+            title: format!("実装を始めた（{}まで） {name}", end.short_name()),
+            body,
             item_key: Some(format!("work:{build}")),
             page: Some(format!("/projects/{project}")),
             ..NoticeBody::default()
@@ -1390,6 +1403,7 @@ mod tests {
     use crate::last_step::{LastReason, LastStep};
     use crate::questions::{Author, BuildPlan, Depth, NewQuestion, about_lesson};
     use crate::replies::NewReply;
+    use crate::repository_stops::tests::{folder_of, stops};
     use crate::rex::Rex;
     use crate::rex::tests::write_program;
     use crate::store::{Action, NewEvent};
@@ -1438,6 +1452,7 @@ mod tests {
                 installed_claude,
                 linear_workspace: Some("acme".into()),
                 parallel_tasks: 4,
+                repository_stops: Arc::default(),
                 slack,
                 pushes: broadcast::channel(16).0,
                 app_clients: Arc::default(),
@@ -2155,6 +2170,24 @@ mod tests {
         assert_eq!(chosen().await, "qa");
         assert_eq!(status(post().header(app_key::HEADER, KEY)).await, 204);
         assert_eq!(chosen().await, "dev");
+    }
+
+    #[tokio::test]
+    async fn settings_of_the_repository_show_with_the_range() {
+        let mut fixture = Fixture::new().await;
+        fixture.state.repository_stops = Arc::new(stops("acme/infra", Step::Merge));
+        let folder = folder_of("https://github.com/acme/infra");
+        {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let project = ledger.add_project("Exports", "Everyone", &[], Author::User, 1).unwrap();
+            let plan = BuildPlan { cwd: folder.path().to_str().unwrap().into() };
+            ledger.start_unasked_build(project, &plan, "Decided", 2).unwrap();
+        }
+        let sent = notices(&fixture, 3);
+        assert_eq!(sent[0].title, "実装を始めた（マージまで） Exports");
+        assert!(sent[0].body.contains("acme/infra") && sent[0].body.contains("QA 確認まで"), "{}", sent[0].body);
+        let Json(board) = show_board(State(fixture.state.clone())).await.unwrap_or_else(|_| panic!("no board"));
+        assert_eq!(board.repository_stops, [RepositoryStop { work: 1, repo: "acme/infra".into(), reach: Step::Merge }]);
     }
 
     #[tokio::test]

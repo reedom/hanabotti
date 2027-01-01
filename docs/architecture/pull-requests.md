@@ -8,6 +8,7 @@ kusara:
     - src/delivery.rs
     - src/reach.rs
     - src/range.rs
+    - src/repository_stops.rs
     - src/last_step.rs
     - src/moving.rs
     - src/github.rs
@@ -90,6 +91,7 @@ flowchart LR
 - オーナーが選ぶと（`POST /api/reach` の `work`）、仕事の範囲と、個別に選んでいない、まだマージしていない PR が変わる。
 - エージェントは `hanabotti reach pull|merge|dev` で狭めることだけができる。標準入力の `user_request` に、オーナーの言葉が要る。サービスは、その言葉が本当にオーナーのものかは確かめず、カードに出してオーナーが見られるようにする。個別に選んだ PR と作業も狭める。オーナーは、止めたはずの案件の PR がマージされるとは思わないため。言われた所より先へ進むものだけを下げ、もっと手前で止まるものは動かさない。終わった作業と、閉じた PR も下げる。狭めている間に足した PR は、`--like` の相手が先まで進む PR でも、言われた所より先へは進まない。
 - 狭める前の範囲は、仕事、PR、作業のそれぞれについて `works.narrowing` に残し、「元に戻す」で使う。狭めた後にオーナーが個別に選び直した PR と作業は戻さない。続けて狭めても、戻る先はオーナーが選んでいた範囲。オーナーが別に選ぶと消える。
+- リポジトリの設定の `reach` か `last` が範囲より手前なら、`/api/board` の `repository_stops` で画面に伝える（`src/repository_stops.rs`）。リポジトリは、実装のエージェントのフォルダの remote `origin` と、仕事に付いた PR から分かる。手前で止まる設定が 1 つも無ければ、Git には聞かない。`safe_paths` で止まるかは、PR の中身が決まるまで分からないので、ここでは伝えない。
 - 広げる頼みには、`say` の `range_card` に仕事の番号を入れて返す。返事に同じカードが付く。
 
 - 変えるときは、`POST /api/reach` の `first` で送る。ほかの範囲と同じアプリの鍵が要り、エージェントのコマンドとブラウザからは変えられない。

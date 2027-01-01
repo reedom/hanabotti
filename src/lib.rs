@@ -45,6 +45,7 @@ pub mod range;
 pub mod reach;
 mod renaming;
 pub mod replies;
+pub mod repository_stops;
 pub mod resume;
 pub mod rex;
 pub mod routing;
