@@ -1,3 +1,4 @@
+import type { ProductionItem } from "./generated/ProductionItem";
 import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { Task } from "./generated/Task";
@@ -9,9 +10,11 @@ export type Ending = {
   pulls: PullCard[];
   questions: Question[];
   agents: string[];
+  /** What is left to do until it is in production. The page about that keeps it. */
+  items: ProductionItem[];
 };
 
-export function endingOf(work: WorkCard, build: WorkCard | undefined, questions: Question[]): Ending {
+export function endingOf(work: WorkCard, build: WorkCard | undefined, questions: Question[], items: ProductionItem[]): Ending {
   const parts = build && build !== work ? [work, build] : [work];
   const asked = questions.filter((question) => question.state === "open" && parts.some(({ id }) => id === question.work));
   const nameOf = (part: WorkCard) => (part.about.kind === "project" ? "案件のエージェント" : part === work ? "エージェント" : "実装のエージェント");
@@ -20,6 +23,7 @@ export function endingOf(work: WorkCard, build: WorkCard | undefined, questions:
     pulls: parts.flatMap(({ pulls }) => pulls).filter(({ state }) => state === "open"),
     // The card of one may belong to another project, which goes on.
     questions: asked.filter(({ shown_with }) => !asked.some(({ id }) => id === shown_with)),
+    items: items.filter((item) => item.state === "open" && parts.some(({ id }) => id === item.work)),
     agents: parts
       .filter(({ session }) => session !== null)
       .map((part) => {

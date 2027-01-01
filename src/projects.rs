@@ -1185,7 +1185,7 @@ mod tests {
         ledger.set_thread(work, &spot("C1", Some("1.1")), &talk(Turn::Them), 2, 2).unwrap();
         ledger.set_thread(work, &spot("C1", Some("2.1")), &talk(Turn::Me), 3, 3).unwrap();
         let sql = "ALTER TABLE threads DROP COLUMN waiting_since; PRAGMA user_version = 58;";
-        ledger.connection.execute_batch(sql).unwrap();
+        ledger.connection.execute_batch(&[crate::production::UNDO, sql].concat()).unwrap();
         drop(ledger);
         let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
         let threads = ledger.board().unwrap().remove(0).about.threads;

@@ -4403,3 +4403,155 @@ figcaption {
     padding-inline: 6px;
   }
 }
+
+.production {
+  display: grid;
+  gap: 20px;
+  justify-items: start;
+  max-width: 980px;
+  /* For the offer to undo, which would cover the last rows. */
+  padding-bottom: 72px;
+}
+
+.production > section,
+.production > details {
+  width: 100%;
+  margin: 0;
+}
+
+.production-release > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.production-release h2 {
+  font-size: 18px;
+}
+
+.production-release h3 {
+  margin: 16px 0 6px;
+  font-size: 15px;
+}
+
+.production-release small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.production-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 180px;
+  gap: 2px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.production-item .muted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: 13px;
+}
+
+.production-item:not([data-state="open"]) b {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.production-check {
+  width: 20px;
+  min-width: 0;
+  height: 20px;
+  min-height: 0;
+  margin-top: 2px;
+  padding: 0;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.production-check[data-done="true"] {
+  border-color: var(--good-fill);
+  background: var(--good-fill);
+}
+
+.production-who {
+  text-align: right;
+}
+
+.production-who button {
+  min-height: 0;
+  padding: 1px 9px;
+  font-size: 13px;
+}
+
+.production-who[data-turn="true"],
+.production-who[data-turn="true"] button {
+  color: var(--wait-text);
+  font-weight: 700;
+}
+
+.production-who[data-turn="true"] button {
+  border-color: var(--wait);
+}
+
+.production-form {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--inset);
+  font-size: 13px;
+}
+
+.production-form > p {
+  flex-basis: 100%;
+}
+
+.production-form :is(select, input) {
+  min-height: 30px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
+
+/* Over the page, so that nothing that the user reads moves. */
+.production-undo {
+  position: fixed;
+  z-index: 4;
+  bottom: 16px;
+  left: var(--side);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: min(640px, calc(100% - 2 * var(--side)));
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 2px 10px #0003;
+}
+
+@media (max-width: 600px) {
+  .production-item {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  .production-who {
+    grid-column: 2;
+    text-align: left;
+  }
+}

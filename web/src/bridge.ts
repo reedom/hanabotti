@@ -5,6 +5,7 @@ import type { Shown } from "./generated/Shown";
 import type { ReachBy } from "./generated/ReachBy";
 import type { Step } from "./generated/Step";
 import { encode, type Picture } from "./pictures";
+import type { ProductionBody } from "./production";
 import type { TopicAt } from "./topics";
 
 /** `pictures` are what the user pasted, in the Base64 for URLs. */
@@ -21,7 +22,9 @@ type Message =
   | { action: "resume"; body: { round: number } }
   /** Opens System Settings. */
   | { action: "notice_settings"; body: Record<string, never> }
-  | { action: "reach"; body: ReachBody };
+  | { action: "reach"; body: ReachBody }
+  /** Changes what is left to do until something is in production. Older versions of the app do not send it. */
+  | { action: "production"; body: ProductionBody };
 type ReachBody = {
   /** `reach` is null for that of the work. A shared one leaves alone what has a reach of its own. */
   pulls: (PullKey & { reach: Step | null; by: ReachBy; is_shared: boolean })[];
