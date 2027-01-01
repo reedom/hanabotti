@@ -13,7 +13,7 @@ import type { Question } from "./generated/Question";
 import type { BoardBody } from "./generated/BoardBody";
 import type { Thread } from "./generated/Thread";
 import type { WorkCard } from "./generated/WorkCard";
-import { ago, endOfAll } from "./labels";
+import { ago, endOfAll, STEP_NAMES } from "./labels";
 import { Linked } from "./Linked";
 import { matches, menuOf, pageIn } from "./pages";
 import { textOf } from "./pick";
@@ -144,8 +144,8 @@ export function Project({
   const watches = [...about.watches, ...(build?.about.watches ?? [])];
   const pulls = [...work.pulls, ...(isAlone ? [] : (build?.pulls ?? []))];
   const end = ended ? null : endOfAll(pulls);
-  // Until the user widens the range, or the line about the end says the same.
-  const hasStarted = !ended && builder !== undefined && builder.about.is_unasked && builder.about.reach === "pull" && end === null;
+  // Until the first pull request, which shows its own range.
+  const hasStarted = !ended && builder !== undefined && builder.about.is_unasked && builder.about.reach !== null && pulls.length === 0;
   const notesOf = (kind: NoteKind) => about.notes.filter((note) => note.kind === kind);
   const menu = menuOf({
     tickets: countRows(work, builder),
@@ -176,7 +176,7 @@ export function Project({
       {tickets}
       {!ended && builder && builder.about.tasks.length === 0 && builder.pulls.length === 0 && <p className="muted">エージェントが作業に分けている</p>}
       {/* Before the first pull request there is no page for them. */}
-      {hasStarted && <p>実装を始めた。範囲は PR の作成まで。広げるのはこの画面から</p>}
+      {hasStarted && <p>実装を始めた。自動で進むのは {STEP_NAMES[builder.about.reach ?? "pull"]}まで</p>}
       {isStartShown && !hasStarted && !hasMap && <p>PR ごとの範囲は「PR」のページで変えられる</p>}
       {!ended && !hasMap && builder && (isStartShown || pulls.length === 0) && <ReachOfStart build={builder} onError={onError} />}
       {ended && builder && builder.about.tasks.length > 0 && (

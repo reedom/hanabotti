@@ -430,6 +430,8 @@ struct BoardBody {
     /// How many tasks of all builds may run at the same time.
     #[cfg_attr(test, ts(type = "number"))]
     parallel_tasks: usize,
+    /// How far the works go that begin from now on without a question to the user.
+    first_reach: Step,
     /// Whether this is the hanabotti for trying things out.
     is_trial: bool,
     /// The name of the app with the tabs of the agents.
@@ -446,7 +448,7 @@ fn attention(items: &[Item]) -> usize {
 }
 
 async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, ApiError> {
-    let (works, closed, questions, lessons, talks, unseen, stopped, limits, away) = {
+    let (works, closed, questions, lessons, talks, unseen, stopped, limits, away, first_reach) = {
         let ledger = state.ledger.lock().expect("no panics while locked");
         (
             ledger.board()?,
@@ -458,6 +460,7 @@ async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, Ap
             ledger.stopped()?,
             ledger.limits(now_ms())?,
             ledger.away()?,
+            ledger.first_reach()?,
         )
     };
     let attention = attention(&state.store.lock().expect("no panics while locked").items(false)?);
@@ -480,6 +483,7 @@ async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, Ap
         linear_workspace: state.linear_workspace,
         installed_claude: state.installed_claude.borrow().clone(),
         parallel_tasks: state.parallel_tasks,
+        first_reach,
         is_trial: state.is_trial,
         terminal: state.terminal.as_ref().map_or("Rex", Chosen::name),
         terminal_trouble: state.terminal_trouble.borrow().clone(),
@@ -812,6 +816,9 @@ struct ReachRequest {
     task: Option<TaskReach>,
     #[serde(default)]
     outside: Option<Outside>,
+    /// How far the works go that begin from now on without a question to the user.
+    #[serde(default)]
+    first: Option<Step>,
 }
 
 /// Whether one pull request may go on although it changes files outside of `safe_paths`.
@@ -868,6 +875,9 @@ async fn change_reach(
     }
     if let Some(task) = request.task {
         ledger.set_task_reach(task.id, task.reach)??;
+    }
+    if let Some(first) = request.first {
+        ledger.set_first_reach(first)?;
     }
     match request.outside {
         Some(Outside { pull, paths: Some(paths) }) => ledger.allow_outside(&pull, &paths, now_ms())??,
@@ -1178,10 +1188,10 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
             ledger.mark_restart_notified(session)?;
         }
     }
-    for (build, project) in ledger.started_builds()? {
+    for (build, project, reach) in ledger.started_builds()? {
         let notice = NoticeBody {
-            title: format!("実装を始めた {project}"),
-            body: "範囲は PR の作成まで。広げるのは案件の画面から".to_string(),
+            title: format!("実装を始めた（{}まで） {project}", reach.short_name()),
+            body: "自動で進む範囲は、案件の画面で変えられる".to_string(),
             item_key: Some(format!("work:{build}")),
             ..NoticeBody::default()
         };
@@ -2116,6 +2126,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_app_chooses_how_far_new_works_go() {
+        let fixture = Fixture::new().await;
+        std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
+        let post = || send(&fixture, "/api/reach", &json!({ "pulls": [], "first": "dev" }));
+        let chosen = async || fixture.list("/api/board").await["first_reach"].clone();
+        assert_eq!(status(post()).await, 403);
+        assert_eq!(chosen().await, "qa");
+        assert_eq!(status(post().header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(chosen().await, "dev");
+    }
+
+    #[tokio::test]
     async fn reach_changes_all_or_nothing() {
         let fixture = Fixture::new().await;
         add_pulls(&fixture);
@@ -2420,7 +2442,7 @@ mod tests {
         let sent = notices(&fixture, 3);
         assert_eq!(
             sent.iter().map(|notice| (notice.title.as_str(), notice.body.as_str())).collect::<Vec<_>>(),
-            [("実装を始めた Exports", "範囲は PR の作成まで。広げるのは案件の画面から")]
+            [("実装を始めた（QA 確認まで） Exports", "自動で進む範囲は、案件の画面で変えられる")]
         );
         assert_eq!(notices(&fixture, 900_000), []);
         assert_eq!(fixture.list("/api/board").await["questions"], json!([]));

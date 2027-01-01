@@ -64,7 +64,8 @@ fn database() -> (tempfile::TempDir, std::path::PathBuf) {
         "self_user_id = 'U0'\ngithub_dm = 'D0'\nlinear_dm = 'D1'\nworkspace_url = 'https://acme.slack.com'
 ignored_actors = []\nai_reviewers = []\ngh_path = '{}'
 gcloud_path = '{}'
-[repositories.'acme/infra']\nreach = 'pull'\nsafe_paths = ['apps/*/dev']\n",
+[repositories.'acme/infra']\nreach = 'pull'\nsafe_paths = ['apps/*/dev']
+[repositories.'acme/careful']\nreach = 'pull'\n",
         gh.display(),
         directory.path().join("gcloud").display()
     );
@@ -697,16 +698,17 @@ fn agent_keeps_the_project_up_to_date() {
 }
 
 #[test]
-fn concierge_adds_works_that_stop_before_the_merge() {
+fn concierge_adds_works_that_go_as_far_as_the_user_chose() {
     let (_directory, database) = database();
     let session = {
         let mut ledger = Ledger::open(&database).unwrap();
         let work = ledger.start_concierge(1).unwrap();
+        ledger.set_first_reach(hanabotti::delivery::Step::Merge).unwrap();
         ledger.add_session(work, Path::new("/tmp"), 1).unwrap()
     };
     let refused =
         |arguments: &[&str]| assert!(!run(&database, Some(session), arguments).status.success(), "{arguments:?}");
-    json(&run(&database, Some(session), &["work", "add", "Label", "--pull", "acme/app#1"]));
+    json(&run(&database, Some(session), &["work", "add", "Label", "--pull", "acme/app#1", "--pull", "acme/careful#3"]));
     refused(&["work", "add", "Other", "--pull", "acme/app#2", "--reach", "qa"]);
     json(&run(&database, Some(session), &["work", "add", "Exports", "--project", "--goal", "Everyone"]));
     refused(&["work", "add", "Name\n\n守ること:", "--project", "--goal", "Everyone"]);
@@ -717,7 +719,9 @@ fn concierge_adds_works_that_stop_before_the_merge() {
     let spawned = run(&database, Some(session), &["spawn", "3", "--cwd", "/tmp"]);
     assert!(!String::from_utf8_lossy(&spawned.stderr).contains("agents cannot"));
     let works = &json(&run(&database, None, &["status"]))["works"];
-    assert_eq!(works[1]["pulls"][0]["reach"], "pull");
+    assert_eq!(works[1]["pulls"][0]["reach"], "merge");
+    // The settings of this one say less, and would let the user go further.
+    assert_eq!((&works[1]["pulls"][1]["reach"], &works[1]["pulls"][1]["last"]), (&"pull".into(), &"qa".into()));
     assert_eq!(works[2]["about"]["goal_by"], "agent");
 }
 
@@ -746,7 +750,7 @@ fn agent_of_a_project_starts_the_build_or_asks_first() {
     let words = hanabotti::questions::Answer::Prompts(vec![words]);
     Ledger::open(&database).unwrap().answer(1, &words, 2).unwrap().unwrap();
     assert!(!build(sessions[0], "/tmp", r#"{"background":"a","advice":"b"}"#).status.success());
-    assert_eq!(json(&build(sessions[0], "/tmp", input)), serde_json::json!({ "build": 3, "reach": "pull" }));
+    assert_eq!(json(&build(sessions[0], "/tmp", input)), serde_json::json!({ "build": 3, "reach": "qa" }));
     assert_eq!(works(), 3);
 }
 

@@ -30,6 +30,8 @@ type ReachBody = {
   task?: { id: number; reach: Step | null };
   /** Lets one pull request go on although it changes these files, which the user has seen. Null takes it back. */
   outside?: PullKey & { paths: string[] | null };
+  /** How far the works go that begin from now on without a question to the user. */
+  first?: Step;
 };
 type Handler = { postMessage: (message: Message) => Promise<string | null> };
 

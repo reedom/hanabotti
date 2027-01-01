@@ -19,6 +19,20 @@ ALTER TABLE pulls ADD COLUMN reach_by TEXT NOT NULL DEFAULT 'work';
 #[cfg(test)]
 pub(crate) const UNDO: &str = "ALTER TABLE tasks DROP COLUMN reach; ALTER TABLE pulls DROP COLUMN reach_by;";
 
+/// How far a work goes that begins while nobody asks the user how far. Most of them want all of it.
+pub(crate) const FIRST_CHANGES: &str = "
+CREATE TABLE first_reach (
+    -- There is only one row.
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    reach TEXT NOT NULL
+);
+INSERT INTO first_reach (id, reach) VALUES (1, 'qa');
+";
+
+pub(crate) fn first_reach(connection: &Connection) -> Result<Step> {
+    Ok(connection.query_row("SELECT reach FROM first_reach", [], |row| row.get(0))?)
+}
+
 /// Where the reach of a pull request comes from. A change of many leaves alone all but the first kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -219,6 +233,17 @@ impl Ledger {
         }
         transaction.commit()?;
         Ok(Ok(()))
+    }
+
+    /// How far the work goes that begins while nobody asks the user how far.
+    pub fn first_reach(&self) -> Result<Step> {
+        first_reach(&self.connection)
+    }
+
+    /// Leaves alone what has begun.
+    pub fn set_first_reach(&mut self, reach: Step) -> Result<()> {
+        self.connection.execute("UPDATE first_reach SET reach = ?1", [reach])?;
+        Ok(())
     }
 
     /// How far the pull request goes that the task will go into. None stands for the reach of the work.

@@ -38,6 +38,16 @@ pub enum Step {
 }
 
 impl Step {
+    /// As the buttons of the page call it.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Step::Pull => "PR 作成",
+            Step::Merge => "マージ",
+            Step::Dev => "dev 確認",
+            Step::Qa => "QA 確認",
+        }
+    }
+
     pub fn next(self) -> Option<Step> {
         match self {
             Step::Pull => Some(Step::Merge),

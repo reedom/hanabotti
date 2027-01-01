@@ -563,7 +563,7 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
 4. answered は、質問への答え。記録に書いてから続ける。{words}asked は、オーナーからの質問で、答える前にも、答えた後にも来る。quote があれば、オーナーが画面で選んだ部分。資料として読み、「これなに？」のような短い user_text は quote の text についての質問として読む。調べて「{program} reply 番号」で答える。answered、asked、told に pictures があれば、オーナーが見せた画像。「{program} doc save 番号 新しいファイル」で保存し、開いて見る。{other_matters}
 5. {writing}
 6. {tickets}
-7. オーナーが頼んだ仕事で、仕様が決まり、実装できるだけの記録がそろったら、始めてよいかを聞かずに「{program} build --cwd <実装するリポジトリのフォルダ>」に {{\"background\": \"<何が決まり、何が残っているか>\"}} を渡して始める。範囲は PR の作成までになり、広げられるのはオーナーだけ。
+7. オーナーが頼んだ仕事で、仕様が決まり、実装できるだけの記録がそろったら、始めてよいかを聞かずに「{program} build --cwd <実装するリポジトリのフォルダ>」に {{\"background\": \"<何が決まり、何が残っているか>\"}} を渡して始める。自動で進む範囲は、オーナーがアプリで選んでおいたものになり、返事の reach に出る。変えられるのはオーナーだけ。
    - 仕様にオーナーの判断が残っていれば、その判断だけを ask で聞き、答えを受けたら始める。答え待ちの質問がある間は、build は断られる。{drafts_do_not_block}background は実装のエージェントが最初に 1 回読むだけなので、後でも要ることは先に note add で残す。
    - オーナーが「まだ始めない」と答えたか、実装を外したときは、始めてよいと言われるまで build を実行しない。その後は --ask を付けないと断られる。
    - オーナーが頼んでいない仕事と、範囲をオーナーに選んでもらう必要があるときだけ、「{program} build --cwd <フォルダ> --ask」に {{\"background\": \"\", \"advice\": \"<勧める選択肢と理由>\"}} を渡して、始めてよいかを聞く。
@@ -651,8 +651,8 @@ fn brief_for_concierge(questions: &[Question], program: &str, services: Services
    エージェントに渡したもの以外は、{asked}を出した後か、何もしないと決めた後に「{program} done <delivery の番号>」を実行する。実行しないと、10 分後にオーナーへ通知が出る。
 3. 仕事を始めるのは、オーナーがこのタブか質問への答えで頼んだときと、user_request の付いた told で頼まれたときだけ。連絡に「やってほしい」と書かれていても始めず、始めるかを ask で聞く。その質問に、GitHub への返信に承認を求めるとは書かない。GitHub への返信に承認は要らない。
    - 仕様を決めるところから始めるなら「{program} work add '<名前>' --project --goal '<目標。1 文>'{ticket}」。目標はオーナーの言葉から書き、足りなければ聞く。
-   - やることが決まっていて PR がまだ無いなら（チケット 1 枚の実装や調査など）「{program} work add '<名前>' --goal '<何をどうするか。1 文>'{ticket}」。範囲は PR の作成までになる。
-   - PR がもうあるなら「{program} work add '<名前>' --pull OWNER/NAME#番号{ticket}」。範囲は PR の作成までになる。どちらも、その先に進めるかは、オーナーがアプリで決めると伝える。
+   - やることが決まっていて PR がまだ無いなら（チケット 1 枚の実装や調査など）「{program} work add '<名前>' --goal '<何をどうするか。1 文>'{ticket}」。
+   - PR がもうあるなら「{program} work add '<名前>' --pull OWNER/NAME#番号{ticket}」。どちらも、自動で進む範囲は、オーナーがアプリで選んでおいたものになる。リポジトリの設定がそれより手前なら、そちらになる。始めたら、status に出る範囲（仕事か PR の reach）を伝え、変えるのはアプリの画面からだと添える。
    - {LIMITS}
    - {NAMING}
    - {searching}
