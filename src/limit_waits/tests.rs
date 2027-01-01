@@ -549,7 +549,7 @@ fn version_55_gets_the_waits() {
     let (directory, ledger) = ledger();
     ledger
         .connection
-        .execute_batch("DROP TABLE first_reach; DROP TABLE limit_waits; ALTER TABLE works DROP COLUMN later_reach; ALTER TABLE works DROP COLUMN thread; ALTER TABLE works DROP COLUMN narrowing; ALTER TABLE replies DROP COLUMN range_card; ALTER TABLE threads DROP COLUMN waiting_since; ALTER TABLE threads DROP COLUMN is_looked_at; DROP TABLE production_pulls; DROP TABLE production_items; DROP TABLE releases; PRAGMA user_version = 55;")
+        .execute_batch("DROP TABLE first_reach; DROP TABLE limit_waits; ALTER TABLE works DROP COLUMN later_reach; ALTER TABLE works DROP COLUMN thread; ALTER TABLE works DROP COLUMN narrowing; ALTER TABLE replies DROP COLUMN range_card; ALTER TABLE threads DROP COLUMN waiting_since; ALTER TABLE threads DROP COLUMN is_looked_at; ALTER TABLE threads DROP COLUMN heard_by; ALTER TABLE threads DROP COLUMN looked_on; DROP TABLE production_pulls; DROP TABLE production_items; DROP TABLE releases; PRAGMA user_version = 55;")
         .unwrap();
     drop(ledger);
     let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();

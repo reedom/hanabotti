@@ -29,8 +29,7 @@ import {
   inTurnOrder,
   PHASE_NAMES,
   TURNS,
-  type Talks,
-} from "./projects";
+  type Talks, unheardOf } from "./projects";
 import { ticketsWithoutTask } from "./route";
 import { RouteMap } from "./RouteMap";
 import { Standstill } from "./Standstill";
@@ -86,6 +85,7 @@ function Notes({ notes, now }: { notes: Note[]; now: number }) {
 function ThreadRow({ thread, now }: { thread: Thread; now: number }) {
   const turn = TURNS[thread.turn];
   const due = dueOf(thread, now);
+  const unheard = unheardOf(thread);
   const days = daysText(thread.waiting_since, now);
   return (
     <li id={`thread-${thread.id}`} data-part={`やり取り「${thread.title}」`}>
@@ -100,6 +100,7 @@ function ThreadRow({ thread, now }: { thread: Thread; now: number }) {
         <b><Linked text={thread.title} /></b>
       </p>
       {thread.next && <p><Linked text={thread.next} /></p>}
+      {unheard && <p className="muted">{unheard}</p>}
       <p className="muted">
         <a href={thread.link} target="_blank" rel="noreferrer">
           {thread.place || "Slack"}

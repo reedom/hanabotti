@@ -113,7 +113,8 @@ pub const USAGE: &str = "usage:
   hanabotti production done|drop|open ITEM    somebody did it, nobody has to do it after all, or it is left to do again
   hanabotti production release < JSON         (name, date: 2027-01-20, and either link: where the date stands, or user_request: the words of the user as they
                                               are), and returns its number. Only the user changes the date, in the app
-  hanabotti thread set MESSAGE-LINK < JSON    (title, turn: me|them|done, next, due: 2026-12-25; with them, due is the day to look again)
+  hanabotti thread set LINK < JSON    (title, turn: me|them|done, next, due: 2026-12-25; with them, due is the day to look again;
+                                              LINK is a message in Slack, or a page elsewhere; is_unreadable: true when you cannot read that page)
   hanabotti watch add|remove MESSAGE-LINK|CHANNEL-ID
   hanabotti ask [--stops PULLS]               reads {\"title\", \"background\", \"effect\", \"advice\", \"choices\": [{\"label\", \"detail\"}], \"is_multiple\", \"panels\": [{\"title\", \"rows\": [[\"left\", \"right\"]]}], \"documents\": [DOCUMENT], \"follows\": QUESTION whose answer led to this one, \"blocks\", \"action\"}
                                               blocks is required: {\"text\": what stands still, \"tasks\": [TASK]}, or null without an action. The tasks become \"waiting\"
@@ -364,6 +365,12 @@ fn destination(to: &str, workspace_url: &str) -> Result<Destination> {
         return Ok(Destination::Message { channel: channel.to_string(), ts: format!("{seconds}.{fraction}") });
     }
     bail!("\"to\" is the link of a message in {workspace_url}, or the ID of a channel")
+}
+
+/// Whether hanabotti does not hear of an answer there. A wrong link into the own workspace stays a mistake.
+fn is_outside(to: &str, workspace_url: Option<&str>) -> bool {
+    let is_own = |url: &str| to.strip_prefix(url).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    to.starts_with("https://") && !workspace_url.is_some_and(is_own)
 }
 
 /// The IDs of the people in a text, each once.
@@ -801,6 +808,7 @@ struct ThreadInput {
     #[serde(default)]
     next: String,
     due: Option<String>,
+    is_unreadable: Option<bool>,
 }
 
 fn require(name: &str, text: &str) -> Result<()> {
@@ -1561,13 +1569,20 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
         }
         Change::RemoveNote { note } => ledger.remove_note(records, note)?,
         Change::SetThread { to } => {
-            let ThreadInput { title, turn, next, due } = read_input()?;
+            let ThreadInput { title, turn, next, due, is_unreadable } = read_input()?;
             require("title", &title)?;
             if due.as_deref().is_some_and(|due| !is_date(due)) {
                 bail!("due is a date like 2026-12-25");
             }
             let talk = Talk { title, turn, next, due };
             let config = Config::load()?;
+            if is_outside(&to, config.slack.as_ref().map(|slack| slack.workspace_url.as_str())) {
+                ledger.set_outside_thread(work, &to, &talk, is_unreadable, now)?;
+                return Ok(json!({ "ok": true }));
+            }
+            if is_unreadable.is_some() {
+                bail!("hanabotti reads the answers in Slack, so is_unreadable is only for other places");
+            }
             let settings = config.require_slack()?;
             let (spot, message) = find_spot(&SlackApi::from_environment()?, settings, &to).await?;
             ledger.set_thread(work, &spot, &talk, message.map_or(now, |message| message.sent_at()), now)?;
@@ -2403,6 +2418,15 @@ mod tests {
             "https://acme.slack.com/archives/C1/p12",
         ] {
             assert!(find(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn only_the_own_workspace_is_read() {
+        let own = Some("https://acme.slack.com");
+        assert!(!is_outside("https://acme.slack.com/archives/C1/p12", own) && !is_outside("C1", own));
+        for outside in ["https://docs.example.com/a", "https://acme.slack.com.example.com/a"] {
+            assert!(is_outside(outside, own) && is_outside(outside, None), "{outside}");
         }
     }
 

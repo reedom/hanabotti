@@ -2,11 +2,12 @@ import { type AwaitedAnswer, awaitedOf, daysText } from "./awaited";
 import { Bar } from "./Bar";
 import type { BoardBody } from "./generated/BoardBody";
 import { Linked } from "./Linked";
-import { dueOf, hasPage } from "./projects";
+import { dueOf, hasPage, unheardOf } from "./projects";
 
 function Answer({ answer: { work, thread, since, tasks }, now }: { answer: AwaitedAnswer; now: number }) {
   const days = daysText(since, now);
   const due = dueOf(thread, now);
+  const unheard = unheardOf(thread);
   const page = hasPage(work) ? `/projects/${work.id}` : null;
   return (
     <li data-part={`やり取り「${thread.title}」`}>
@@ -16,6 +17,7 @@ function Answer({ answer: { work, thread, since, tasks }, now }: { answer: Await
       </p>
       <p><b><Linked text={thread.title} /></b></p>
       {thread.next && <p><Linked text={thread.next} /></p>}
+      {unheard && <p className="muted">{unheard}</p>}
       {tasks.length > 0 && (
         <p>
           止まっている作業:{" "}

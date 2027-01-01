@@ -381,7 +381,7 @@ tmux source-file ~/.tmux.conf
 Slack のトークンと Linear の API キーは要らない。端末が Rex なら、設定ファイルも要らない。[入れる](#入れる)の手順だけでよい。`gh` が `/opt/homebrew/bin/gh` に無ければ、設定ファイルに `gh_path = "<場所>"` だけを書く。
 
 - 連絡の画面には「Slack は使っていない」と出る。警告も、障害の通知も、メニューバーの「!」も出ない。
-- `hanabotti watch`、`hanabotti thread set`、Slack への `hanabotti draft` は、設定が無いと断る。
+- `hanabotti watch` と、Slack への `hanabotti draft` は、設定が無いと断る。`hanabotti thread set` は、Notion のページなどのリンクに使える。
 - エージェントの依頼文は、起動するときの設定と、Keychain の Linear の API キーの有無に合わせる。使わないサービスの手順は入らず、Linear を使わなければ、チケットには GitHub の issue を使う。`--ticket` は Linear の形の番号だけを受け付けるので、issue は目標にリンクを書いて渡す。
 - GitHub のコメント、メンション、レビュー依頼は、`gh` で GitHub から直接読む。`github_dm` を省いていれば、Slack を使っていても同じ。
 

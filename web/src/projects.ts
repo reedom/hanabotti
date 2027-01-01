@@ -74,6 +74,12 @@ export function inTurnOrder(threads: Thread[]): Thread[] {
   );
 }
 
+/** Why no answer may show up by itself. Null while hanabotti reads the place, or nobody waits. */
+export function unheardOf({ turn, heard_by }: Thread): string | null {
+  if (turn !== "them" || heard_by === "hanabotti") return null;
+  return `返事が来ても hanabotti には分からない${heard_by === "agent" ? "。平日に 1 回、エージェントが見に行く" : ""}`;
+}
+
 /** While the others have the turn, it is the day on which the agent looks again, and the user has nothing to do. */
 export const dueOf = ({ turn, due }: Thread, now: number): Label | null => {
   if (due === null || turn === "done") return null;

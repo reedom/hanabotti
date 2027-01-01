@@ -437,7 +437,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 63;
+const SCHEMA_VERSION: i64 = 64;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -642,6 +642,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found == 62 {
         look_again::ask_again(&transaction)?;
+    }
+    if found < 64 {
+        transaction.execute_batch(look_again::OUTSIDE_CHANGES)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;

@@ -1,5 +1,6 @@
 //! What a project knows besides its pull requests: tasks, notes, conversations, and the places it follows.
 use anyhow::{Context, Result, bail};
+use reqwest::Url;
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, Type, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -39,7 +40,7 @@ fn read_word<T: DeserializeOwned>(value: ValueRef<'_>) -> FromSqlResult<T> {
     from_word(value.as_str()?.to_string()).map_err(|error| FromSqlError::Other(error.into()))
 }
 
-stored_as_word!(WorkKind, Phase, TaskState, NoteKind, Turn, Author, Step, ReachBy, Stage, Hindrance);
+stored_as_word!(WorkKind, Phase, TaskState, NoteKind, Turn, HeardBy, Author, Step, ReachBy, Stage, Hindrance);
 
 const CONCIERGE: &str = "総合コンシェルジュ";
 
@@ -98,6 +99,18 @@ pub enum Turn {
     Me,
     Them,
     Done,
+}
+
+/// Who finds out that the others have answered in a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum HeardBy {
+    Hanabotti,
+    /// The agent looks on each weekday, at a place that hanabotti does not read.
+    Agent,
+    /// The agent cannot read it either.
+    Nobody,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -221,6 +234,7 @@ pub struct Thread {
     /// Since when it is the turn of the others, who have not answered yet. None for a work that the user has ended.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub waiting_since: Option<i64>,
+    pub heard_by: HeardBy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -457,7 +471,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
         threads: rows(
             connection,
             "SELECT id, title, turn, next, due, place, link, updated_at,
-                 iif((SELECT closed_at FROM works WHERE id = work) IS NULL, waiting_since, NULL)
+                 iif((SELECT closed_at FROM works WHERE id = work) IS NULL, waiting_since, NULL), heard_by
              FROM threads WHERE work = ?1 ORDER BY id",
             work,
             |row| {
@@ -471,6 +485,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
                     link: row.get(6)?,
                     updated_at: row.get(7)?,
                     waiting_since: row.get(8)?,
+                    heard_by: row.get(9)?,
                 })
             },
         )?,
@@ -516,6 +531,36 @@ pub(crate) fn is_awaited(connection: &Connection, channel: &str, thread_ts: &str
 pub(crate) fn end_wait(connection: &Connection, channel: &str, thread_ts: &str, sent_at: i64) -> Result<()> {
     let sql = format!("UPDATE threads SET waiting_since = NULL WHERE {IS_ANSWERED}");
     connection.execute(&sql, params![channel, thread_ts, sent_at])?;
+    Ok(())
+}
+
+fn save_thread(connection: &Connection, work: i64, spot: &Spot, talk: &Talk, now: i64) -> Result<()> {
+    let thread_ts = spot.thread_ts.as_deref().context("a conversation is a thread, not a channel")?;
+    if talk.turn == Turn::Them
+        && let Some(problem) = look_again::problem(connection, talk.due.as_deref(), now)?
+    {
+        bail!("{problem}");
+    }
+    connection.execute(
+        "INSERT INTO threads (work, channel, thread_ts, title, turn, next, due, place, link, updated_at, waiting_since)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?5 = ?11, ?10, NULL))
+         ON CONFLICT (work, channel, thread_ts) DO UPDATE SET title = excluded.title, turn = excluded.turn,
+             next = excluded.next, due = excluded.due, is_looked_at = 0, updated_at = excluded.updated_at,
+             waiting_since = iif(excluded.turn = ?11, coalesce(waiting_since, excluded.waiting_since), NULL)",
+        params![
+            work,
+            spot.channel,
+            thread_ts,
+            talk.title,
+            talk.turn,
+            talk.next,
+            talk.due,
+            spot.place,
+            spot.link,
+            now,
+            Turn::Them
+        ],
+    )?;
     Ok(())
 }
 
@@ -817,34 +862,42 @@ impl Ledger {
 
     /// Follows the thread as well, because its answers matter.
     pub fn set_thread(&mut self, work: i64, spot: &Spot, talk: &Talk, since: i64, now: i64) -> Result<()> {
-        let thread_ts = spot.thread_ts.as_deref().context("a conversation is a thread, not a channel")?;
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if talk.turn == Turn::Them
-            && let Some(problem) = look_again::problem(&transaction, talk.due.as_deref(), now)?
-        {
-            bail!("{problem}");
-        }
-        transaction.execute(
-            "INSERT INTO threads (work, channel, thread_ts, title, turn, next, due, place, link, updated_at, waiting_since)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?5 = ?11, ?10, NULL))
-             ON CONFLICT (work, channel, thread_ts) DO UPDATE SET title = excluded.title, turn = excluded.turn,
-                 next = excluded.next, due = excluded.due, is_looked_at = 0, updated_at = excluded.updated_at,
-                 waiting_since = iif(excluded.turn = ?11, coalesce(waiting_since, excluded.waiting_since), NULL)",
-            params![
-                work,
-                spot.channel,
-                thread_ts,
-                talk.title,
-                talk.turn,
-                talk.next,
-                talk.due,
-                spot.place,
-                spot.link,
-                now,
-                Turn::Them
-            ],
-        )?;
+        save_thread(&transaction, work, spot, talk, now)?;
         watch(&transaction, work, spot, since)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// A conversation at a place that hanabotti does not read, like a page with comments. `is_unreadable` says whether the
+    /// agent cannot read it either. None keeps what was said before.
+    pub fn set_outside_thread(
+        &mut self,
+        work: i64,
+        link: &str,
+        talk: &Talk,
+        is_unreadable: Option<bool>,
+        now: i64,
+    ) -> Result<()> {
+        let host = Url::parse(link)
+            .ok()
+            .filter(|url| url.scheme() == "https")
+            .and_then(|url| Some(url.host_str()?.to_string()));
+        let Some(place) = host.filter(|_| !link.contains(|letter: char| letter.is_control() || letter.is_whitespace()))
+        else {
+            bail!("a conversation outside of Slack is a link that begins with https://");
+        };
+        // The link stands for the conversation, where Slack has a channel and a time.
+        let spot =
+            Spot { channel: String::new(), thread_ts: Some(link.into()), place, link: link.into(), is_direct: false };
+        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        save_thread(&transaction, work, &spot, talk, now)?;
+        transaction.execute(
+            "UPDATE threads SET heard_by = CASE WHEN ?3 THEN ?4 WHEN ?3 IS NULL AND heard_by = ?4 THEN ?4 ELSE ?5 END,
+                 looked_on = date(?6 / 1000, 'unixepoch', 'localtime')
+             WHERE work = ?1 AND channel = '' AND thread_ts = ?2",
+            params![work, link, is_unreadable, HeardBy::Nobody, HeardBy::Agent, now],
+        )?;
         transaction.commit()?;
         Ok(())
     }
@@ -1191,7 +1244,7 @@ mod tests {
         ledger.set_thread(work, &spot("C1", Some("1.1")), &talk(Turn::Them), 2, 2).unwrap();
         ledger.set_thread(work, &spot("C1", Some("2.1")), &talk(Turn::Me), 3, 3).unwrap();
         let sql = "ALTER TABLE threads DROP COLUMN waiting_since; ALTER TABLE threads DROP COLUMN is_looked_at;
-                   PRAGMA user_version = 58;";
+                   ALTER TABLE threads DROP COLUMN heard_by; ALTER TABLE threads DROP COLUMN looked_on; PRAGMA user_version = 58;";
         ledger.connection.execute_batch(&[crate::production::UNDO, sql].concat()).unwrap();
         drop(ledger);
         let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
