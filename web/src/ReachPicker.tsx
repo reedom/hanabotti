@@ -12,7 +12,7 @@ type OnError = (reason: string | null) => void;
 
 /** What the user wants for a pull request. `isSame` leaves it to the service how far the rest goes. */
 export type ReachWish = { pull: PullCard; reach: Step; by: ReachBy; isSame?: boolean; /** Part of a change of many, which leaves alone what has a reach of its own. */ isShared?: boolean };
-type More = { build?: { id: number; reach: Step }; task?: { id: number; reach: Step | null } };
+type More = { build?: { id: number; reach: Step }; task?: { id: number; reach: Step | null }; first?: Step };
 
 function useReach(onError: OnError) {
   const [isSending, setIsSending] = useState(false);
@@ -125,6 +125,19 @@ export function ReachOfLater({ build, onError, children }: { build: WorkCard; on
       <span>これから作る PR を自動で進める範囲</span>
       <Segments name="これから作る PR を自動で進める範囲" options={reachOptions(STEPS)} value={shown} onPick={pick} />
       {children(shown)}
+    </div>
+  );
+}
+
+/** How far the works go that begin from now on without a question to the user. */
+export function FirstReach({ reach, onError }: { reach: Step; onError: OnError }) {
+  const [shown, pick] = useWish(reach, (first) => sendReaches([], { first }), onError);
+  const name = "新しく始まる実装を自動で進める範囲";
+  if (!isInApp()) return <p className="muted">{name}: {STEP_NAMES[reach]}まで</p>;
+  return (
+    <div className="reach-all">
+      <span>{name}</span>
+      <Segments name={name} options={reachOptions(STEPS)} value={shown} onPick={pick} />
     </div>
   );
 }

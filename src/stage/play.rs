@@ -540,7 +540,7 @@ impl Play {
                 ledger.mark_replies_seen(topic.id, i64::MAX, now)?;
             }
         }
-        for (build, _) in ledger.started_builds()? {
+        for (build, ..) in ledger.started_builds()? {
             ledger.mark_start_notified(build)?;
         }
         for (work, _, _) in ledger.finished_works()? {

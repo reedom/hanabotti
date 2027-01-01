@@ -7,6 +7,7 @@ import { headline, isFinished, stateNameOf } from "./labels";
 import { ClosedList, ClosedPage } from "./ClosedPage";
 import { CopiedCommand } from "./CopiedCommand";
 import { Project } from "./Project";
+import { FirstReach } from "./ReachPicker";
 import { ChangesPage } from "./PullChanges";
 import { pullOfPath, workOfPull } from "./changes";
 import { SearchPage } from "./SearchPage";
@@ -180,6 +181,7 @@ export function App() {
         <p key={work.id} className="warning">終えた「{work.name}」のエージェントの表示を閉じられなかった。<a href={`/projects/${work.id}`}>もう一度閉じる</a></p>
       ))}
       {body && <Concierge work={concierge} told={concierge ? talks(concierge).count.told : 0} onError={setReport} />}
+      {body && <FirstReach reach={body.first_reach} onError={setReport} />}
       <main>
         <WorkList
           works={works.filter((work) => work !== concierge)}

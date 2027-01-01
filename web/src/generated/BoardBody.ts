@@ -6,6 +6,7 @@ import type { Limit } from "./Limit";
 import type { LinearState } from "./LinearState";
 import type { Posted } from "./Posted";
 import type { Question } from "./Question";
+import type { Step } from "./Step";
 import type { Stopped } from "./Stopped";
 import type { TalkCount } from "./TalkCount";
 import type { Told } from "./Told";
@@ -62,6 +63,10 @@ installed_claude: string | null,
  * How many tasks of all builds may run at the same time.
  */
 parallel_tasks: number, 
+/**
+ * How far the works go that begin from now on without a question to the user.
+ */
+first_reach: Step, 
 /**
  * Whether this is the hanabotti for trying things out.
  */

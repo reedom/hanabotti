@@ -1128,11 +1128,11 @@ fn staffing(ledger: &Ledger) -> Result<Author> {
     }
 }
 
-/// None when the user did not say it. What the concierge adds goes no further than the pull request.
-fn reach_of_new(author: Author, reach: Option<Step>) -> Result<Option<Step>> {
+/// None when the user did not say it. What the concierge adds goes as far as the user chose for all such works.
+fn reach_of_new(author: Author, reach: Option<Step>, first: Step) -> Result<Option<Step>> {
     match (author, reach) {
         (Author::User, reach) => Ok(reach),
-        (Author::Agent, None) => Ok(Some(Step::Pull)),
+        (Author::Agent, None) => Ok(Some(first)),
         (Author::Agent, Some(_)) => bail!("the user decides in the app how far a pull request goes"),
     }
 }
@@ -1511,13 +1511,16 @@ pub async fn run(arguments: &[String]) -> Result<()> {
     let answer: Value = match command {
         Command::AddWork { name, mut pulls, reach } => {
             let author = staffing(&ledger)?;
-            let reach = reach_of_new(author, reach)?;
+            let reach = reach_of_new(author, reach, ledger.first_reach()?)?;
             let config = Config::load()?;
             let keys: Vec<PullKey> = pulls.iter().map(|new| new.pull.clone()).collect();
             for (new, (pull, status)) in pulls.iter_mut().zip(look_up(&config, &keys).await?) {
                 let policy = config.policy(&pull.repo);
                 (new.last, new.pull) = (policy.last_for(&status, &[]), pull);
-                new.reach = reach.unwrap_or(policy.reach).min(new.last.last);
+                let chosen = reach.unwrap_or(policy.reach);
+                // Only the user goes further than the settings of the repository say.
+                let chosen = if author == Author::Agent { chosen.min(policy.reach) } else { chosen };
+                new.reach = chosen.min(new.last.last);
             }
             let mut answer = json!({ "work": ledger.register(&name, &pulls, now_ms())? });
             let limited: Vec<Value> = pulls
@@ -1536,8 +1539,8 @@ pub async fn run(arguments: &[String]) -> Result<()> {
         }
         Command::AddBuild { name, goal, tickets, reach } => {
             let author = staffing(&ledger)?;
-            let reach = reach_of_new(author, reach)?.unwrap_or(Step::Qa);
-            json!({ "work": ledger.add_build(&name, &goal, &tickets, reach, author, now_ms())? })
+            let reach = reach_of_new(author, reach, ledger.first_reach()?)?.unwrap_or(Step::Qa);
+            json!({ "work": ledger.add_build(&name, &goal, &tickets, reach, author, now_ms())?, "reach": reach })
         }
         Command::Project { work, change } => {
             let work = match (agent::current_session()?, work) {
@@ -1803,6 +1806,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
                     bail!("nobody is asked, so there is nothing to advise. Leave \"advice\" out, or use --ask");
                 }
                 let terminal = Config::load()?.terminal;
+                let reach = ledger.first_reach()?;
                 let build = ledger.start_unasked_build(project, &plan, &background, now_ms())?;
                 if let Some(orca) = terminal.workspaces() {
                     let prepared = workspace::prepare(orca, &Mutex::new(ledger), build).await;
@@ -1813,7 +1817,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
                         )
                     })?;
                 }
-                json!({ "build": build, "reach": Step::Pull })
+                json!({ "build": build, "reach": reach })
             }
         }
         Command::AddTicket => {
@@ -2074,9 +2078,9 @@ mod tests {
 
     #[test]
     fn concierge_does_not_decide_how_far_a_work_goes() {
-        assert_eq!(reach_of_new(Author::Agent, None).unwrap(), Some(Step::Pull));
-        assert!(reach_of_new(Author::Agent, Some(Step::Qa)).is_err());
-        assert_eq!(reach_of_new(Author::User, None).unwrap(), None);
+        assert_eq!(reach_of_new(Author::Agent, None, Step::Dev).unwrap(), Some(Step::Dev));
+        assert!(reach_of_new(Author::Agent, Some(Step::Qa), Step::Qa).is_err());
+        assert_eq!(reach_of_new(Author::User, None, Step::Pull).unwrap(), None);
     }
 
     #[test]

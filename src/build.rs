@@ -767,8 +767,8 @@ impl Ledger {
         Ok(work)
     }
 
-    /// Starts the build of a project without a question. Its pull requests stop before the merge, because only the
-    /// user lets them go further. `background` is the first thing that its agent reads.
+    /// Starts the build of a project without a question. Its pull requests go as far as the user chose for all that
+    /// begins like this. `background` is the first thing that its agent reads.
     pub fn start_unasked_build(&mut self, project: i64, plan: &BuildPlan, background: &str, now: i64) -> Result<i64> {
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_unbuilt(&transaction, project)?;
@@ -788,7 +788,7 @@ impl Ledger {
                 "the user said not to start yet, or removed the last build. Only their answer starts one now. Use --ask"
             );
         }
-        let build = start_build(&transaction, project, plan, Step::Pull, now)?;
+        let build = start_build(&transaction, project, plan, reach::first_reach(&transaction)?, now)?;
         transaction.execute("UPDATE works SET is_start_notified = 0 WHERE id = ?1", [build])?;
         transaction.execute(
             "INSERT INTO deliveries (source_id, work, kind, detail, created_at, sender, is_spec_change)
@@ -806,13 +806,14 @@ impl Ledger {
         Ok(build)
     }
 
-    /// The builds that started without a question and that the user has not heard about, with the names of their projects.
-    pub fn started_builds(&self) -> Result<Vec<(i64, String)>> {
+    /// The builds that started without a question and that the user has not heard about, with the names of their projects
+    /// and how far they go.
+    pub fn started_builds(&self) -> Result<Vec<(i64, String, Step)>> {
         let mut statement = self.connection.prepare(
-            "SELECT works.id, projects.name FROM works JOIN works AS projects ON projects.id = works.project
+            "SELECT works.id, projects.name, works.reach FROM works JOIN works AS projects ON projects.id = works.project
              WHERE works.is_start_notified = 0 AND works.removed_at IS NULL AND works.closed_at IS NULL ORDER BY works.id",
         )?;
-        let builds = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let builds = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         Ok(builds.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -2011,7 +2012,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn build_starts_without_a_question_and_stops_before_the_merge() {
+    fn build_starts_without_a_question_and_goes_as_far_as_the_user_chose() {
         let (_directory, mut ledger) = ledger();
         let project = ledger.add_project("Exports", "Everyone", &["DEMO-1".into()], Author::User, 1).unwrap();
         ledger.add_session(project, Path::new("/w/app"), 1).unwrap();
@@ -2027,19 +2028,22 @@ pub(crate) mod tests {
         ledger.hold(1, &crate::hold::question(&input).unwrap(), 1).unwrap();
         let lesson = questions::about_lesson(questions::Depth::Must, "Order".into(), "By date".into(), String::new());
         ledger.ask(project, &lesson, None, 1).unwrap().unwrap();
+        assert_eq!(ledger.first_reach().unwrap(), Step::Qa, "until the user chooses");
+        ledger.set_first_reach(Step::Merge).unwrap();
         let build = begin(&mut ledger).unwrap();
         assert!(begin(&mut ledger).is_err(), "one build at a time");
+        ledger.set_first_reach(Step::Dev).unwrap();
 
         let about = ledger.board().unwrap().remove(1).about;
-        assert_eq!((about.project, about.reach, about.is_unasked), (Some(project), Some(Step::Pull), true));
+        assert_eq!((about.project, about.reach, about.is_unasked), (Some(project), Some(Step::Merge), true));
         let session = ledger.sessions().unwrap().remove(1).id;
         let news = ledger.read_inbox(session, 3).unwrap();
         assert_eq!(news.len(), 1);
         assert_eq!((news[0].kind, news[0].detail.contains("CSV is decided.")), (DeliveryKind::Told, true));
         assert_eq!(ledger.told().unwrap()[0].sender.as_ref().unwrap().work, project);
         add(&mut ledger, session, 1, &[]).unwrap();
-        assert_eq!(ledger.board().unwrap()[1].pulls[0].reach, Step::Pull);
-        assert_eq!(ledger.started_builds().unwrap(), [(build, "Exports".to_string())]);
+        assert_eq!(ledger.board().unwrap()[1].pulls[0].reach, Step::Merge, "a later choice leaves it alone");
+        assert_eq!(ledger.started_builds().unwrap(), [(build, "Exports".to_string(), Step::Merge)]);
         assert!(begin(&mut ledger).is_err());
         assert!(ledger.start_unasked_build(build, &plan, "a", 4).is_err(), "only a project has a build");
     }

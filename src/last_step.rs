@@ -19,9 +19,10 @@ ALTER TABLE pulls ADD COLUMN allowed_paths TEXT;
 UPDATE pulls SET last_reason = NULL;
 ";
 
-/// The later version is so small that it goes with this one.
+/// The later versions are so small that they go with this one.
 #[cfg(test)]
 pub(crate) const UNDO: &str = "
+DROP TABLE first_reach;
 DROP TABLE limit_waits;
 ALTER TABLE pulls DROP COLUMN last_reason;
 ALTER TABLE pulls DROP COLUMN allowed_paths;

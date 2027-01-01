@@ -400,6 +400,7 @@ fn add_others(play: &mut Play, scene: Scene, now: i64) -> Result<()> {
     }
     let plan = BuildPlan { cwd: FOLDER.into() };
     let build = play.ledger().start_unasked_build(history, &plan, "記録は 1 年残す", start + HOUR)?;
+    play.ledger().set_build_reach(build, Step::Pull)?;
     let session = play.session(build)?;
     {
         let mut ledger = play.ledger();
@@ -718,6 +719,8 @@ pub(super) fn answered(play: &mut Play, work: i64, question: i64, now: i64) -> R
     play.later(work, now + 2 * SECOND, move |play, at| {
         let plan = BuildPlan { cwd: FOLDER.into() };
         let build = play.ledger().start_unasked_build(work, &plan, "一覧をページに分け、絞り込みを足す", at)?;
+        // The scenes show how the user lets it go further.
+        play.ledger().set_build_reach(build, Step::Pull)?;
         play.cast.build = Some(build);
         Ok(())
     });

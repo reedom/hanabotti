@@ -547,7 +547,10 @@ fn restart_and_reopening_the_database() {
 #[test]
 fn version_55_gets_the_waits() {
     let (directory, ledger) = ledger();
-    ledger.connection.execute_batch("DROP TABLE limit_waits; PRAGMA user_version = 55;").unwrap();
+    ledger
+        .connection
+        .execute_batch("DROP TABLE first_reach; DROP TABLE limit_waits; PRAGMA user_version = 55;")
+        .unwrap();
     drop(ledger);
     let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
     let count: i64 = ledger.connection.query_row("SELECT count(*) FROM limit_waits", [], |row| row.get(0)).unwrap();
