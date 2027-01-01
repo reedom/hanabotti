@@ -1,5 +1,6 @@
 import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
+import type { Step } from "./generated/Step";
 import type { Unseen } from "./generated/Unseen";
 import type { WorkCard } from "./generated/WorkCard";
 import { endOfAll, isFailing, reachTab, silenceOf } from "./labels";
@@ -29,6 +30,15 @@ export type Row = {
   /** The lower, the further up. */
   rank: number;
 };
+
+const SHORT_ENDS: Record<Step, string> = { pull: "PR 作成まで", merge: "マージまで", dev: "dev まで", qa: "QA まで" };
+
+/** How far a work goes by itself, also before its build starts. `isOwn` if that is not what the user chose for new ones. */
+export function rangeOf({ about }: WorkCard, first: Step | null): { text: string; isOwn: boolean } | null {
+  if (!about.range) return null;
+  const { reach } = about.range;
+  return { text: SHORT_ENDS[reach], isOwn: first !== null && reach !== first };
+}
 
 const nameOf = (pull: PullCard) => pull.title || `${pull.repo.split("/")[1]} #${pull.number}`;
 
