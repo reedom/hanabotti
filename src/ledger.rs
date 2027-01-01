@@ -20,6 +20,7 @@ use crate::last_step::{self, LastReason};
 use crate::limit_waits::{self, LimitWait};
 use crate::limits;
 use crate::linear;
+use crate::look_again;
 use crate::outbox;
 use crate::pause;
 use crate::pictures;
@@ -436,7 +437,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 61;
+const SCHEMA_VERSION: i64 = 62;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -635,6 +636,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found < 61 {
         production::migrate(&transaction)?;
+    }
+    if found < 62 {
+        look_again::migrate(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;

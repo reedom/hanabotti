@@ -477,7 +477,7 @@ mod tests {
             link: "https://example.com/1".into(),
             is_direct: false,
         };
-        let talk = Talk { title: "Price".into(), turn, next: String::new(), due: None };
+        let talk = Talk { title: "Price".into(), turn, next: String::new(), due: Some("2026-12-25".into()) };
         ledger.set_thread(PROJECT, &spot, &talk, 2, 2).unwrap();
         ledger.connection.query_row("SELECT id FROM threads", [], |row| row.get(0)).unwrap()
     }

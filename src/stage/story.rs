@@ -1002,7 +1002,9 @@ fn await_answer(play: &mut Play, now: i64) -> Result<()> {
     let asked = now - 40 * MINUTE;
     let thread = outside::timestamp(asked);
     let copies = play.cast.copies;
-    play.ledger().set_thread(copies, &spot(&thread), &talk(Turn::Them, "返事が来たら、時刻を決める"), asked, asked)?;
+    let due = Some(play.ledger().usual_day(now)?);
+    let talk = Talk { due, ..talk(Turn::Them, "返事が来たら、時刻を決める") };
+    play.ledger().set_thread(copies, &spot(&thread), &talk, asked, asked)?;
     *play.slack.thread.lock().expect("no panics while locked") = Some(thread);
     let session = play.session(copies)?;
     play.closed_tabs.insert(session);

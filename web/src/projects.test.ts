@@ -6,7 +6,7 @@ import type { Thread } from "./generated/Thread";
 import type { Ticket } from "./generated/Ticket";
 import type { Told } from "./generated/Told";
 import type { WorkCard } from "./generated/WorkCard";
-import { byState, changedOn, dueLabel, inTurnOrder, parentOf, projectId, readState, senderOf, splitTitle, tasksWithoutTicket, ticketGroups } from "./projects";
+import { byState, changedOn, dueLabel, dueOf, inTurnOrder, parentOf, projectId, readState, senderOf, splitTitle, tasksWithoutTicket, ticketGroups } from "./projects";
 
 const NOW = new Date(2026, 11, 23, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -47,6 +47,12 @@ test.each([
   ["2027-01-05", { text: "期限 1/5", tone: "quiet" }],
 ])("期限 %s", (due, label) => {
   expect(dueLabel(due, NOW)).toEqual(label);
+});
+
+test("相手の番では、日付は見直す日で、目立たせない", () => {
+  expect(dueOf(thread(1, "them", "2026-12-22"), NOW)).toEqual({ text: "見直す日 12/22 を過ぎた", tone: "quiet" });
+  expect(dueOf(thread(1, "me", "2026-12-22"), NOW)).toEqual({ text: "期限 12/22 を過ぎた", tone: "bad" });
+  expect(dueOf(thread(1, "done", "2026-12-22"), NOW)).toBeNull();
 });
 
 test.each([
