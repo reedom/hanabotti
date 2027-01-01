@@ -47,8 +47,9 @@ use crate::workspace;
 
 pub const USAGE: &str = "usage:
   hanabotti work add NAME --pull OWNER/NAME#NUMBER [--ticket KEY-1] [--pull ... [--ticket ...]] [--reach pull|merge|dev|qa]
-  hanabotti work add NAME --project --goal TEXT [--ticket KEY-1]...
-  hanabotti work add NAME --goal TEXT [--ticket KEY-1]... [--reach pull|merge|dev|qa]   starts without a pull request
+  hanabotti work add NAME --project --goal TEXT [--ticket KEY-1]... [--thread THREAD]
+  hanabotti work add NAME --goal TEXT [--ticket KEY-1]... [--reach pull|merge|dev|qa] [--thread THREAD]   starts without a pull request
+                                              THREAD is the one in which the user asked the concierge, when it has read several
                                               NAME says only what the work is about, in a few words. The app shows which kind it is
   hanabotti work remove WORK
   hanabotti spawn WORK --cwd DIRECTORY
@@ -131,6 +132,9 @@ pub const USAGE: &str = "usage:
   hanabotti build --cwd DIRECTORY [--ask]     reads {\"background\", \"advice\"}, and starts the build of your project. Its pull
                                               requests go as far as the user chose for new works. --ask lets the user decide whether it
                                               starts and how far they go. Only then \"advice\" may say something
+  hanabotti reach pull|merge|dev [--work WORK]   reads {\"user_request\"}, and lets the work go less far, because the user said so.
+                                              Only the user lets it go further, on the card that say shows with range_card.
+                                              Only the concierge gives WORK
   hanabotti tell [--to WORK] [--stops PULLS]  reads {\"text\", \"user_request\", \"is_spec_change\"}, for the agent of any work. Without
                                               --to it goes to the build of your project, or to the project of your build.
                                               user_request has the words of the user as they are, only if they asked for it.
@@ -138,9 +142,10 @@ pub const USAGE: &str = "usage:
                                               PULLS wait until the build has read it, as for ask. Only from a project to
                                               its own build, and only all if is_spec_change is true
   hanabotti reply QUESTION                    reads {\"text\", \"panels\", \"documents\"}
-  hanabotti say DELIVERY                      reads {\"text\", \"panels\", \"documents\", \"question\", \"thread_title\"}, and answers what the user
+  hanabotti say DELIVERY                      reads {\"text\", \"panels\", \"documents\", \"question\", \"thread_title\", \"range_card\"}, and answers what the user
                                               wrote to you in the app. question is the number of an open question of yours,
-                                              or null. thread_title names the thread if it has no name yet, or is left out
+                                              or null. thread_title names the thread if it has no name yet, or is left out. range_card is
+                                              the number of the work whose range the user wants to change, or is left out
   hanabotti conversation THREAD               all that the user and you said in one of their threads with you, for when the
                                               earlier texts in the inbox are not enough
   hanabotti answer QUESTION                   reads {\"choices\", \"text\"}
@@ -160,8 +165,9 @@ const LATER_MINUTES: RangeInclusive<i64> = 5..=720;
 
 #[derive(Debug)]
 enum Command {
-    AddProject { name: String, goal: String, tickets: Vec<String> },
-    AddBuild { name: String, goal: String, tickets: Vec<String>, reach: Option<Step> },
+    AddProject { name: String, goal: String, tickets: Vec<String>, thread: Option<i64> },
+    AddBuild { name: String, goal: String, tickets: Vec<String>, reach: Option<Step>, thread: Option<i64> },
+    Narrow { reach: Step, work: Option<i64> },
     Project { work: Option<i64>, change: Change },
     AddWork { name: String, pulls: Vec<NewPull>, reach: Option<Step> },
     RemoveWork { work: i64 },
@@ -621,6 +627,14 @@ struct SayInput {
     documents: Vec<i64>,
     question: Option<i64>,
     thread_title: Option<String>,
+    /// The work whose range the user may want to change.
+    range_card: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NarrowInput {
+    user_request: String,
 }
 
 #[derive(Deserialize)]
@@ -943,23 +957,27 @@ fn parse(arguments: &[String]) -> Result<Command> {
         ["work", "add", name, "--project", "--goal", goal, ref rest @ ..]
             if is_name(name) && !goal.trim().is_empty() =>
         {
-            let ticket = |option: &[&str]| match option {
-                ["--ticket", key] if is_ticket(key) => Ok(key.to_string()),
-                _ => bail!("{USAGE}"),
-            };
-            let tickets = rest.chunks(2).map(ticket).collect::<Result<_>>()?;
-            Ok(Command::AddProject { name: name.to_string(), goal: goal.to_string(), tickets })
+            let (mut tickets, mut thread) = (vec![], None);
+            for option in rest.chunks(2) {
+                match option {
+                    ["--ticket", key] if is_ticket(key) => tickets.push(key.to_string()),
+                    ["--thread", id] if thread.is_none() => thread = Some(id.parse().context("THREAD is a number")?),
+                    _ => bail!("{USAGE}"),
+                }
+            }
+            Ok(Command::AddProject { name: name.to_string(), goal: goal.to_string(), tickets, thread })
         }
         ["work", "add", name, "--goal", goal, ref rest @ ..] if is_name(name) && !goal.trim().is_empty() => {
-            let (mut tickets, mut reach) = (vec![], None);
+            let (mut tickets, mut reach, mut thread) = (vec![], None, None);
             for option in rest.chunks(2) {
                 match option {
                     ["--ticket", key] if is_ticket(key) => tickets.push(key.to_string()),
                     ["--reach", step] if reach.is_none() => reach = Some(from_word(step.to_string())?),
+                    ["--thread", id] if thread.is_none() => thread = Some(id.parse().context("THREAD is a number")?),
                     _ => bail!("{USAGE}"),
                 }
             }
-            Ok(Command::AddBuild { name: name.to_string(), goal: goal.to_string(), tickets, reach })
+            Ok(Command::AddBuild { name: name.to_string(), goal: goal.to_string(), tickets, reach, thread })
         }
         ["work", "add", name, ref options @ ..] if is_name(name) => {
             let mut pulls: Vec<NewPull> = vec![];
@@ -1013,6 +1031,11 @@ fn parse(arguments: &[String]) -> Result<Command> {
         ["task", "start", task] => Ok(Command::StartTask { task: task.parse().context("TASK is a number")? }),
         ["finish"] => Ok(Command::Finish),
         ["conversation", topic] => Ok(Command::Conversation { topic: topic.parse().context("THREAD is a number")? }),
+        ["reach", step] => Ok(Command::Narrow { reach: from_word(step.to_string())?, work: None }),
+        ["reach", step, "--work", work] => Ok(Command::Narrow {
+            reach: from_word(step.to_string())?,
+            work: Some(work.parse().context("WORK is a number")?),
+        }),
         ["say", instruction] => Ok(Command::Say { instruction: instruction.parse().context("DELIVERY is a number")? }),
         ["tell", ref options @ ..] => {
             let (to, stops) = match options {
@@ -1125,6 +1148,15 @@ fn staffing(ledger: &Ledger) -> Result<Author> {
     match agent::current_session()? {
         Some(session) if ledger.is_concierge(session)? => Ok(Author::Agent),
         _ => only_for_the_user().map(|()| Author::User),
+    }
+}
+
+/// The thread in which the user asked the concierge for a new work. None when they add it themselves.
+fn asking_thread(ledger: &Ledger, wanted: Option<i64>) -> Result<Option<i64>> {
+    match (agent::current_session()?, wanted) {
+        (Some(session), wanted) => ledger.thread_of_turn(session, wanted),
+        (None, None) => Ok(None),
+        (None, Some(_)) => bail!("--thread is for the concierge"),
     }
 }
 
@@ -1533,14 +1565,24 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             }
             answer
         }
-        Command::AddProject { name, goal, tickets } => {
+        Command::AddProject { name, goal, tickets, thread } => {
             let author = staffing(&ledger)?;
-            json!({ "work": ledger.add_project(&name, &goal, &tickets, author, now_ms())? })
+            let thread = asking_thread(&ledger, thread)?;
+            let work = ledger.add_project(&name, &goal, &tickets, author, now_ms())?;
+            if let Some(thread) = thread {
+                ledger.put_in_thread(work, thread)?;
+            }
+            json!({ "work": work })
         }
-        Command::AddBuild { name, goal, tickets, reach } => {
+        Command::AddBuild { name, goal, tickets, reach, thread } => {
             let author = staffing(&ledger)?;
+            let thread = asking_thread(&ledger, thread)?;
             let reach = reach_of_new(author, reach, ledger.first_reach()?)?.unwrap_or(Step::Qa);
-            json!({ "work": ledger.add_build(&name, &goal, &tickets, reach, author, now_ms())?, "reach": reach })
+            let work = ledger.add_build(&name, &goal, &tickets, reach, author, now_ms())?;
+            if let Some(thread) = thread {
+                ledger.put_in_thread(work, thread)?;
+            }
+            json!({ "work": work, "reach": reach })
         }
         Command::Project { work, change } => {
             let work = match (agent::current_session()?, work) {
@@ -1806,7 +1848,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
                     bail!("nobody is asked, so there is nothing to advise. Leave \"advice\" out, or use --ask");
                 }
                 let terminal = Config::load()?.terminal;
-                let reach = ledger.first_reach()?;
+                let reach = ledger.range(project)?.map(|range| range.reach);
                 let build = ledger.start_unasked_build(project, &plan, &background, now_ms())?;
                 if let Some(orca) = terminal.workspaces() {
                     let prepared = workspace::prepare(orca, &Mutex::new(ledger), build).await;
@@ -1901,11 +1943,26 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             ledger.save_ticket(&linear.set_state(&ticket, &state).await?)?;
             json!({ "ok": true })
         }
+        Command::Narrow { reach, work } => {
+            let session = session()?;
+            let own = ledger.records_of(ledger.work_of(session)?)?;
+            let work = match work {
+                Some(work) if ledger.is_concierge(session)? => work,
+                None if ledger.is_concierge(session)? => bail!("say which work with --work WORK"),
+                Some(work) if work != own => bail!("agents change only their own work"),
+                _ => own,
+            };
+            let NarrowInput { user_request } = read_input()?;
+            require("user_request", &user_request)?;
+            ledger.narrow(work, reach, &user_request, now_ms())?;
+            json!({ "ok": true, "reach": ledger.range(work)?.map(|range| range.reach) })
+        }
         Command::Say { instruction } => {
             let session = session()?;
-            let SayInput { text, panels, documents, question, thread_title } = read_input()?;
+            let SayInput { text, panels, documents, question, thread_title, range_card } = read_input()?;
             let thread_title = thread_title.as_deref();
-            let reply = NewReply { text: &text, panels: &panels, documents: &documents, question, thread_title };
+            let reply =
+                NewReply { text: &text, panels: &panels, documents: &documents, question, thread_title, range_card };
             ledger.say(session, instruction, &reply, now_ms())?;
             json!({ "ok": true })
         }
@@ -2064,15 +2121,25 @@ mod tests {
 
     #[test]
     fn work_may_start_from_a_ticket() {
-        let Command::AddBuild { name, goal, tickets, reach } =
-            parsed("work add Filter --goal Everyone --ticket DEMO-1 --reach merge --ticket DEMO-2").unwrap()
+        let Command::AddBuild { name, goal, tickets, reach, thread } =
+            parsed("work add Filter --goal Everyone --ticket DEMO-1 --reach merge --thread 4 --ticket DEMO-2").unwrap()
         else {
             panic!()
         };
-        assert_eq!((name.as_str(), goal.as_str(), reach), ("Filter", "Everyone", Some(Step::Merge)));
+        assert_eq!((name.as_str(), goal.as_str(), reach, thread), ("Filter", "Everyone", Some(Step::Merge), Some(4)));
         assert_eq!(tickets, ["DEMO-1", "DEMO-2"]);
         for wrong in ["--goal Everyone --pull acme/app#1", "--goal", "--goal Everyone --reach far", "--ticket DEMO-1"] {
             assert!(parsed(&format!("work add Filter {wrong}")).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn agent_names_a_step_and_only_the_concierge_a_work() {
+        assert!(matches!(parsed("reach pull").unwrap(), Command::Narrow { reach: Step::Pull, work: None }));
+        let other = parsed("reach merge --work 3").unwrap();
+        assert!(matches!(other, Command::Narrow { reach: Step::Merge, work: Some(3) }));
+        for wrong in ["reach", "reach far", "reach pull --work", "reach pull --work x"] {
+            assert!(parsed(wrong).is_err(), "{wrong}");
         }
     }
 

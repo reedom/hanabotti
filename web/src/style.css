@@ -2359,6 +2359,29 @@ blockquote p {
   font-weight: 500;
 }
 
+.range-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.range-card p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.range-card .reach-all {
+  margin: 0;
+}
+
+.narrowed button {
+  margin-inline-start: 8px;
+}
+
 .concierge {
   display: flex;
   flex-wrap: wrap;

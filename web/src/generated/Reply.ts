@@ -10,4 +10,8 @@ instruction: number, work: number, text: string, panels: Array<Panel>, documents
 /**
  * What the user has to decide before the agent can go on.
  */
-question: number | null, created_at: number, };
+question: number | null, 
+/**
+ * The work whose range the user can change here.
+ */
+range_card: number | null, created_at: number, };

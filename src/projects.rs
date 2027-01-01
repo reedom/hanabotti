@@ -11,6 +11,7 @@ use crate::history;
 use crate::ledger::{Ledger, PullKey};
 use crate::linear::{self, Ticket};
 use crate::questions::{Author, QuestionKind, from_word, word};
+use crate::range::{self, Range};
 use crate::reach::ReachBy;
 use crate::resume::{Hindrance, Stage};
 use crate::waits::{self, TaskWait, WaitsFor};
@@ -227,6 +228,8 @@ pub struct About {
     pub project: Option<i64>,
     /// How far new pull requests of a build go without the user.
     pub reach: Option<Step>,
+    /// How far all of a project or of a work of its own goes without the user, also before its build starts.
+    pub range: Option<Range>,
     /// Whether a build started without a question to the user.
     pub is_unasked: bool,
     /// Whether its agent runs in a worktree that hanabotti prepared for it. Only its first message needs that.
@@ -415,6 +418,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
         kind,
         project,
         reach,
+        range: range::of(connection, work)?,
         is_unasked,
         has_worktree: workspace::has_worktree(connection, work)?,
         is_unfinished: build::is_unfinished(connection, work)?,

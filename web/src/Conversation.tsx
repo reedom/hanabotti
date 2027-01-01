@@ -15,13 +15,14 @@ import type { Said } from "./generated/Said";
 import { Instructable } from "./Instructable";
 import { Linked, LinksOf } from "./Linked";
 import { SentPictures } from "./PastedPictures";
+import { RangeCard } from "./RangeCard";
 import { ReplyBody } from "./Reply";
 import { receiverName } from "./subject";
 import { Quoted } from "./Talk";
 import { QUOTE_PURGED, timeOf } from "./ToldList";
 import { TopicList } from "./TopicList";
 import { placeFrom, type TopicAt } from "./topics";
-import { textOf, titleIn } from "./transcript";
+import { textOf, titleIn, withCards } from "./transcript";
 import { Working } from "./Working";
 import { Writing } from "./Writing";
 
@@ -163,8 +164,10 @@ function Thread({ peer, at, arriving, board, questions, unseen, isShown, isBegun
               </button>
             )}
             <div role="alert">{hasFailed && <p className="warning">会話を読めなかった</p>}</div>
-            {said.map((one) =>
-              one.kind === "instruction" ? (
+            {withCards(said, conversation?.cards ?? []).map((one) =>
+              one.kind === "card" ? (
+                <div key={`card ${one.work}`} data-said="card" data-at={one.at}><RangeCard work={one.work} board={board} onError={onError} /></div>
+              ) : one.kind === "instruction" ? (
                 <article key={keyOf(one)} data-said="user" data-at={one.created_at} data-part={`オーナーの指示 ${one.id}`} aria-label="オーナー">
                   <LinksOf work={one.work}>
                     <div className="mine">
@@ -184,7 +187,7 @@ function Thread({ peer, at, arriving, board, questions, unseen, isShown, isBegun
                 <article key={keyOf(one)} data-said="agent" data-at={one.created_at} data-part={`エージェントの返事 ${one.id}`} aria-label={peer.name}>
                   {face}
                   <div>
-                    <ReplyBody reply={one} questions={questions} without={without} />
+                    <ReplyBody reply={one} questions={questions} board={board} without={without} onError={onError} />
                     <p className="when"><Time at={one.created_at} />{copyOf(one)}</p>
                   </div>
                 </article>

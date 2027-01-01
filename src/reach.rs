@@ -56,7 +56,7 @@ pub struct ReachChange {
 }
 
 /// A step that is done cannot be taken back.
-fn within(progress: &Progress, wish: Step) -> Step {
+pub(crate) fn within(progress: &Progress, wish: Step) -> Step {
     wish.min(progress.last).max(progress.done)
 }
 

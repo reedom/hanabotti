@@ -32,6 +32,8 @@ type ReachBody = {
   outside?: PullKey & { paths: string[] | null };
   /** How far the works go that begin from now on without a question to the user. */
   first?: Step;
+  /** For all of a project or of a work of its own. Null takes back what an agent made shorter. */
+  work?: { id: number; reach: Step | null };
 };
 type Handler = { postMessage: (message: Message) => Promise<string | null> };
 

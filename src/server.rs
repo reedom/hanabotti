@@ -21,6 +21,7 @@ use tokio::sync::{broadcast, watch};
 use crate::agent;
 use crate::app_key;
 use crate::away::Away;
+use crate::build::StartedBuild;
 use crate::build::{Instruction, Told};
 use crate::changes::Explanation;
 use crate::chosen::Chosen;
@@ -819,6 +820,15 @@ struct ReachRequest {
     /// How far the works go that begin from now on without a question to the user.
     #[serde(default)]
     first: Option<Step>,
+    #[serde(default)]
+    work: Option<WorkReach>,
+}
+
+/// How far all of a project or of a work of its own goes. Null takes back what an agent made shorter.
+#[derive(Deserialize)]
+struct WorkReach {
+    id: i64,
+    reach: Option<Step>,
 }
 
 /// Whether one pull request may go on although it changes files outside of `safe_paths`.
@@ -878,6 +888,9 @@ async fn change_reach(
     }
     if let Some(first) = request.first {
         ledger.set_first_reach(first)?;
+    }
+    if let Some(work) = request.work {
+        ledger.set_range(work.id, work.reach, now_ms())??;
     }
     match request.outside {
         Some(Outside { pull, paths: Some(paths) }) => ledger.allow_outside(&pull, &paths, now_ms())??,
@@ -1188,11 +1201,12 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
             ledger.mark_restart_notified(session)?;
         }
     }
-    for (build, project, reach) in ledger.started_builds()? {
+    for StartedBuild { build, project, name, reach } in ledger.started_builds()? {
         let notice = NoticeBody {
-            title: format!("実装を始めた（{}まで） {project}", reach.short_name()),
+            title: format!("実装を始めた（{}まで） {name}", reach.short_name()),
             body: "自動で進む範囲は、案件の画面で変えられる".to_string(),
             item_key: Some(format!("work:{build}")),
+            page: Some(format!("/projects/{project}")),
             ..NoticeBody::default()
         };
         if send(notice) {
@@ -2022,8 +2036,14 @@ mod tests {
             let instruction = ledger.told().unwrap()[0].id;
             let document = ledger.add_document(1, "Page", b"<!doctype html><p>Hello", 2).unwrap();
             let session = ledger.sessions().unwrap()[0].id;
-            let reply =
-                NewReply { text: "Done", panels: &[], documents: &[document], question: None, thread_title: None };
+            let reply = NewReply {
+                text: "Done",
+                panels: &[],
+                documents: &[document],
+                question: None,
+                thread_title: None,
+                range_card: None,
+            };
             ledger.say(session, instruction, &reply, 3).unwrap();
             (instruction, document)
         };
@@ -2138,6 +2158,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_app_chooses_how_far_a_project_goes() {
+        let fixture = Fixture::new().await;
+        std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
+        let project = {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            ledger.add_project("Exports", "Everyone", &[], Author::User, 1).unwrap()
+        };
+        let post = |reach: Value| {
+            send(&fixture, "/api/reach", &json!({ "pulls": [], "work": { "id": project, "reach": reach } }))
+        };
+        let shown = async || fixture.list("/api/board").await["works"][0]["about"]["range"]["reach"].clone();
+        assert_eq!(status(post(json!("pull"))).await, 403);
+        assert_eq!(shown().await, "qa");
+        assert_eq!(status(post(json!("pull")).header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(shown().await, "pull");
+        assert_eq!(status(post(Value::Null).header(app_key::HEADER, KEY)).await, 422, "no agent made it shorter");
+    }
+
+    #[tokio::test]
     async fn reach_changes_all_or_nothing() {
         let fixture = Fixture::new().await;
         add_pulls(&fixture);
@@ -2225,7 +2264,7 @@ mod tests {
             .say(
                 session,
                 instruction,
-                &NewReply { text, panels: &[], documents: &[], question: None, thread_title: None },
+                &NewReply { text, panels: &[], documents: &[], question: None, thread_title: None, range_card: None },
                 now,
             )
             .unwrap();

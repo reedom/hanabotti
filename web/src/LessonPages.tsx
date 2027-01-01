@@ -164,7 +164,7 @@ export function DocumentPage({ id, explained, reason, body, onError }: { id: num
           </Quotable>
         )}
         {document && reply && <Sheet document={document} isLarge />}
-        {reply && <ReplyBody reply={reply} questions={body?.questions ?? []} without={id} />}
+        {reply && <ReplyBody reply={reply} questions={body?.questions ?? []} board={body} without={id} onError={onError} />}
         {question && <About question={question} body={body} canAsk={canAsk} without={id} onError={onError} />}
       </main>
     </>

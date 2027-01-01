@@ -2,6 +2,7 @@
 import type { Author } from "./Author";
 import type { Note } from "./Note";
 import type { Phase } from "./Phase";
+import type { Range } from "./Range";
 import type { Spot } from "./Spot";
 import type { Step } from "./Step";
 import type { Task } from "./Task";
@@ -18,6 +19,10 @@ project: number | null,
  * How far new pull requests of a build go without the user.
  */
 reach: Step | null, 
+/**
+ * How far all of a project or of a work of its own goes without the user, also before its build starts.
+ */
+range: Range | null, 
 /**
  * Whether a build started without a question to the user.
  */

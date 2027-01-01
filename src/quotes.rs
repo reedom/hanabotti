@@ -261,7 +261,14 @@ pub(crate) mod tests {
         let shot = |ledger: &mut Ledger, work: i64, session: i64| {
             let shot = ledger.add_document(work, "Shot", PNG, 2).unwrap();
             let instruction = ledger.told().unwrap().iter().find(|told| told.work == work).unwrap().id;
-            let reply = NewReply { text: "Look", panels: &[], documents: &[shot], question: None, thread_title: None };
+            let reply = NewReply {
+                text: "Look",
+                panels: &[],
+                documents: &[shot],
+                question: None,
+                thread_title: None,
+                range_card: None,
+            };
             ledger.say(session, instruction, &reply, 3).unwrap();
             shot
         };

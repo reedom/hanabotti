@@ -41,6 +41,7 @@ pub mod projects;
 mod purge;
 pub mod questions;
 pub mod quotes;
+pub mod range;
 pub mod reach;
 mod renaming;
 pub mod replies;

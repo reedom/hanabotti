@@ -10,6 +10,7 @@ use tokio::sync::watch;
 
 use super::outside::{self, Github, Slack};
 use super::story;
+use crate::build::StartedBuild;
 use crate::config::Config;
 use crate::delivery::{NewPull, Policy, Step, StepResult};
 use crate::feedback::{Direct, format_time};
@@ -348,7 +349,7 @@ impl Play {
             play.ledger().say(
                 session,
                 instruction,
-                &NewReply { text, panels: &[], documents: &[], question: None, thread_title },
+                &NewReply { text, panels: &[], documents: &[], question: None, thread_title, range_card: None },
                 at,
             )
         });
@@ -540,7 +541,7 @@ impl Play {
                 ledger.mark_replies_seen(topic.id, i64::MAX, now)?;
             }
         }
-        for (build, ..) in ledger.started_builds()? {
+        for StartedBuild { build, .. } in ledger.started_builds()? {
             ledger.mark_start_notified(build)?;
         }
         for (work, _, _) in ledger.finished_works()? {

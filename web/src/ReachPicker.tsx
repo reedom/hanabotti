@@ -12,7 +12,7 @@ type OnError = (reason: string | null) => void;
 
 /** What the user wants for a pull request. `isSame` leaves it to the service how far the rest goes. */
 export type ReachWish = { pull: PullCard; reach: Step; by: ReachBy; isSame?: boolean; /** Part of a change of many, which leaves alone what has a reach of its own. */ isShared?: boolean };
-type More = { build?: { id: number; reach: Step }; task?: { id: number; reach: Step | null }; first?: Step };
+type More = { build?: { id: number; reach: Step }; task?: { id: number; reach: Step | null }; first?: Step; work?: { id: number; reach: Step | null } };
 
 function useReach(onError: OnError) {
   const [isSending, setIsSending] = useState(false);
@@ -31,7 +31,7 @@ export const sendReaches = (wishes: ReachWish[], more: More = {}) => {
 };
 
 /** What the user has chosen, until the news about it arrives. */
-function useWish<T>(actual: T, sendWish: (to: T) => Promise<string | null>, onError: OnError): [T, (to: T) => void] {
+export function useWish<T>(actual: T, sendWish: (to: T) => Promise<string | null>, onError: OnError): [T, (to: T) => void] {
   const [wish, setWish] = useState<{ from: T; to: T } | null>(null);
   useEffect(() => {
     if (wish && wish.from !== actual) setWish(null);

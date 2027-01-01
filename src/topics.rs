@@ -301,7 +301,7 @@ mod tests {
     const BUILD: i64 = 2;
 
     fn with(text: &str) -> NewReply<'_> {
-        NewReply { text, panels: &[], documents: &[], question: None, thread_title: None }
+        NewReply { text, panels: &[], documents: &[], question: None, thread_title: None, range_card: None }
     }
 
     /// Returns the number of the instruction. `begun_with` is the id of the first one in the thread.

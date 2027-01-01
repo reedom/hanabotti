@@ -16,10 +16,21 @@ use crate::pictures;
 use crate::projects::{self, Phase, TaskState, WorkKind};
 use crate::questions::{self, Author, BuildPlan, NewQuestion, Refused};
 use crate::quotes::{self, Quote};
+use crate::range;
 use crate::reach;
 use crate::topics::{self, TopicRef};
 use crate::waits;
 use crate::workspace::{self, SITE, Site};
+
+/// A build that started without a question to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedBuild {
+    pub build: i64,
+    pub project: i64,
+    /// Of the project.
+    pub name: String,
+    pub reach: Step,
+}
 
 const LONG_TASK_MS: i64 = 3 * 60 * 60 * 1000;
 
@@ -788,7 +799,7 @@ impl Ledger {
                 "the user said not to start yet, or removed the last build. Only their answer starts one now. Use --ask"
             );
         }
-        let build = start_build(&transaction, project, plan, reach::first_reach(&transaction)?, now)?;
+        let build = start_build(&transaction, project, plan, range::of_new_build(&transaction, project)?, now)?;
         transaction.execute("UPDATE works SET is_start_notified = 0 WHERE id = ?1", [build])?;
         transaction.execute(
             "INSERT INTO deliveries (source_id, work, kind, detail, created_at, sender, is_spec_change)
@@ -806,14 +817,15 @@ impl Ledger {
         Ok(build)
     }
 
-    /// The builds that started without a question and that the user has not heard about, with the names of their projects
-    /// and how far they go.
-    pub fn started_builds(&self) -> Result<Vec<(i64, String, Step)>> {
+    /// The builds that started without a question and that the user has not heard about.
+    pub fn started_builds(&self) -> Result<Vec<StartedBuild>> {
         let mut statement = self.connection.prepare(
-            "SELECT works.id, projects.name, works.reach FROM works JOIN works AS projects ON projects.id = works.project
+            "SELECT works.id, projects.id, projects.name, works.reach FROM works JOIN works AS projects ON projects.id = works.project
              WHERE works.is_start_notified = 0 AND works.removed_at IS NULL AND works.closed_at IS NULL ORDER BY works.id",
         )?;
-        let builds = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let builds = statement.query_map([], |row| {
+            Ok(StartedBuild { build: row.get(0)?, project: row.get(1)?, name: row.get(2)?, reach: row.get(3)? })
+        })?;
         Ok(builds.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1180,7 +1192,7 @@ impl Ledger {
         if self.connection.execute(sql, params![build, reach, WorkKind::Build])? == 0 {
             bail!("no build {build}");
         }
-        Ok(())
+        range::forget_narrowing(&self.connection, build)
     }
 
     /// Replaces what the pull request waits for.
@@ -2043,7 +2055,10 @@ pub(crate) mod tests {
         assert_eq!(ledger.told().unwrap()[0].sender.as_ref().unwrap().work, project);
         add(&mut ledger, session, 1, &[]).unwrap();
         assert_eq!(ledger.board().unwrap()[1].pulls[0].reach, Step::Merge, "a later choice leaves it alone");
-        assert_eq!(ledger.started_builds().unwrap(), [(build, "Exports".to_string(), Step::Merge)]);
+        assert_eq!(
+            ledger.started_builds().unwrap(),
+            [StartedBuild { build, project, name: "Exports".into(), reach: Step::Merge }]
+        );
         assert!(begin(&mut ledger).is_err());
         assert!(ledger.start_unasked_build(build, &plan, "a", 4).is_err(), "only a project has a build");
     }
