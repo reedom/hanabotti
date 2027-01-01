@@ -2641,7 +2641,7 @@ mod tests {
     #[tokio::test]
     async fn near_release_notifies_once_and_leads_to_what_is_left() {
         let fixture = Fixture::new().await;
-        /// 2027-01-18 at noon, in every zone from -12 to +11.
+        /// 2027-01-18 12:00 UTC, which is that day after 9:00 in every zone from -3 to +11.
         const NOON: i64 = 1_800_273_600_000;
         {
             let mut ledger = fixture.state.ledger.lock().unwrap();
