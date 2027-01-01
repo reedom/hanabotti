@@ -10,6 +10,7 @@ use crate::delivery::Step;
 use crate::history;
 use crate::ledger::{Ledger, PullKey};
 use crate::linear::{self, Ticket};
+use crate::look_again;
 use crate::questions::{Author, QuestionKind, from_word, word};
 use crate::range::{self, Range};
 use crate::reach::ReachBy;
@@ -200,7 +201,7 @@ pub struct Talk {
     pub turn: Turn,
     /// What happens next, and who does it.
     pub next: String,
-    /// Like "2026-12-25".
+    /// Like "2026-12-25". While the others have the turn, the day on which the agent looks again.
     pub due: Option<String>,
 }
 
@@ -818,11 +819,16 @@ impl Ledger {
     pub fn set_thread(&mut self, work: i64, spot: &Spot, talk: &Talk, since: i64, now: i64) -> Result<()> {
         let thread_ts = spot.thread_ts.as_deref().context("a conversation is a thread, not a channel")?;
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if talk.turn == Turn::Them
+            && let Some(problem) = look_again::problem(&transaction, talk.due.as_deref(), now)?
+        {
+            bail!("{problem}");
+        }
         transaction.execute(
             "INSERT INTO threads (work, channel, thread_ts, title, turn, next, due, place, link, updated_at, waiting_since)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?5 = ?11, ?10, NULL))
              ON CONFLICT (work, channel, thread_ts) DO UPDATE SET title = excluded.title, turn = excluded.turn,
-                 next = excluded.next, due = excluded.due, updated_at = excluded.updated_at,
+                 next = excluded.next, due = excluded.due, is_looked_at = 0, updated_at = excluded.updated_at,
                  waiting_since = iif(excluded.turn = ?11, coalesce(waiting_since, excluded.waiting_since), NULL)",
             params![
                 work,
@@ -1184,7 +1190,8 @@ mod tests {
         let (directory, mut ledger, work) = project();
         ledger.set_thread(work, &spot("C1", Some("1.1")), &talk(Turn::Them), 2, 2).unwrap();
         ledger.set_thread(work, &spot("C1", Some("2.1")), &talk(Turn::Me), 3, 3).unwrap();
-        let sql = "ALTER TABLE threads DROP COLUMN waiting_since; PRAGMA user_version = 58;";
+        let sql = "ALTER TABLE threads DROP COLUMN waiting_since; ALTER TABLE threads DROP COLUMN is_looked_at;
+                   PRAGMA user_version = 58;";
         ledger.connection.execute_batch(&[crate::production::UNDO, sql].concat()).unwrap();
         drop(ledger);
         let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();

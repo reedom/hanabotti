@@ -12,6 +12,7 @@ use crate::closing;
 use crate::config::SlackSettings;
 use crate::delivery;
 use crate::ledger::{DeliveryKind, Ledger, PullState, WorkCard};
+use crate::look_again;
 use crate::outbox::{SendState, Service};
 use crate::projects::{self, Spot, Turn, WorkKind};
 use crate::questions::Question;
@@ -186,13 +187,27 @@ pub(crate) fn follow_sent(
     let Some(thread_ts) = &spot.thread_ts else { return Ok(()) };
     let about = draft.parent.as_ref().map_or(&draft.text, |parent| &parent.text);
     let title: String = about.trim().lines().next().unwrap_or_default().chars().take(TITLE_LENGTH).collect();
-    // What the agent wrote about the conversation stays.
+    let look_again = look_again::usual_day(connection, now)?;
+    // What the agent wrote about the conversation stays. The day to look again does so until it has come, but not the day
+    // until which the user had to answer.
     connection.execute(
-        "INSERT INTO threads (work, channel, thread_ts, title, turn, next, place, link, updated_at, waiting_since)
-         VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9)
+        "INSERT INTO threads (work, channel, thread_ts, title, turn, next, place, link, updated_at, waiting_since, due)
+         VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (work, channel, thread_ts) DO UPDATE SET turn = excluded.turn, updated_at = excluded.updated_at,
+             due = iif(turn = ?5 AND due > date(?8 / 1000, 'unixepoch', 'localtime'), due, excluded.due), is_looked_at = 0,
              waiting_since = coalesce(waiting_since, excluded.waiting_since)",
-        params![question.work, spot.channel, thread_ts, title, Turn::Them, spot.place, spot.link, now, since],
+        params![
+            question.work,
+            spot.channel,
+            thread_ts,
+            title,
+            Turn::Them,
+            spot.place,
+            spot.link,
+            now,
+            since,
+            look_again
+        ],
     )?;
     Ok(())
 }
@@ -547,6 +562,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sent_draft_keeps_the_day_to_look_again_but_not_the_one_of_the_user() {
+        let scene = scene(&[spot("C1", None, false)]);
+        for (ts, turn) in [("90.0", Turn::Me), ("91.0", Turn::Them)] {
+            let thread = spot("C9", Some(ts), false);
+            let talk =
+                projects::Talk { title: "The limit".into(), turn, next: String::new(), due: Some("2999-01-29".into()) };
+            scene.ledger.lock().unwrap().set_thread(scene.works[0].0, &thread, &talk, 80_000, 2).unwrap();
+            scene.arrive(scene.draft(0, &thread), "101.0");
+        }
+        let ledger = scene.ledger.lock().unwrap();
+        let days: Vec<_> = ledger.board().unwrap().remove(0).about.threads.into_iter().map(|one| one.due).collect();
+        assert!(days[0].as_deref().is_some_and(|day| day < "2999"), "{days:?}");
+        assert_eq!(days[1].as_deref(), Some("2999-01-29"));
+    }
+
+    #[tokio::test]
     async fn sent_draft_is_followed_and_keeps_the_words_of_the_agent() {
         let thread = spot("C9", Some("90.0"), false);
         let scene = scene(&[spot("C1", None, false)]);
@@ -558,6 +589,7 @@ mod tests {
         let about = scene.ledger.lock().unwrap().board().unwrap().remove(0).about;
         let threads: Vec<_> = about.threads.iter().map(|one| (one.title.as_str(), one.turn)).collect();
         assert_eq!(threads, [("The limit", Turn::Them), ("72 hours", Turn::Them)]);
+        assert!(about.threads.iter().all(|one| one.due.is_some()), "somebody looks at them again");
         scene.ledger.lock().unwrap().read_inbox(scene.works[0].1, NOW).unwrap();
         scene.receive(&message("C8", "105.0", Some("101.0"), "U1")).await;
         assert_eq!(scene.inbox(0).len(), 1);
@@ -570,7 +602,12 @@ mod tests {
         let thread = spot("C1", Some("100.0"), false);
         let scene = scene(&[thread.clone(), spot("D1", Some("100.0"), true)]);
         let wait = |index: usize, spot: &Spot, now| {
-            let talk = projects::Talk { title: "The limit".into(), turn: Turn::Them, next: String::new(), due: None };
+            let talk = projects::Talk {
+                title: "The limit".into(),
+                turn: Turn::Them,
+                next: String::new(),
+                due: Some("2026-12-25".into()),
+            };
             scene.ledger.lock().unwrap().set_thread(scene.works[index].0, spot, &talk, 100_000, now).unwrap();
         };
         let since = |index: usize| {

@@ -472,7 +472,8 @@ fn handover(about: &About) -> String {
     });
     let threads = about.threads.iter().filter(|thread| thread.turn != Turn::Done).map(|thread| {
         let turn = if thread.turn == Turn::Me { "こちらの番" } else { "相手の番" };
-        let due = thread.due.as_ref().map(|due| format!("、期限 {due}")).unwrap_or_default();
+        let day = if thread.turn == Turn::Me { "期限" } else { "見直す日" };
+        let due = thread.due.as_ref().map(|due| format!("、{day} {due}")).unwrap_or_default();
         format!("{}（{}、{turn}{due}）{} {}", thread.title, thread.place, thread.next, thread.link)
     });
     // Only a project has phases.
@@ -541,7 +542,8 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
     let talks = if services.slack {
         format!(
             "
-   - 人とのやり取りは「{program} thread set '<メッセージのリンク>'」に {{\"title\": \"<何を聞いているか>\", \"turn\": \"them\", \"next\": \"<次に、だれが何をするか>\", \"due\": \"2026-01-31\"}} を渡す。turn は me、them、done のどれか。me はオーナーの側が書く番。期限が決まっていなければ due を付けない。返信が届くたびに turn を見直す。"
+   - 人とのやり取りは「{program} thread set '<メッセージのリンク>'」に {{\"title\": \"<何を聞いているか>\", \"turn\": \"them\", \"next\": \"<次に、だれが何をするか>\", \"due\": \"2026-01-31\"}} を渡す。turn は me、them、done のどれか。me はオーナーの側が書く番で、due は期限。決まっていなければ付けない。返信が届くたびに turn を見直す。
+   - turn を them にするときは、due に見直す日（明日以降）を必ず書く。相手が期限を書いていればその日、無ければ 3 営業日後を目安にし、相手の休みの時期なら延ばす。承認された文を hanabotti が送ると、見直す日が無いか過ぎていれば、3 営業日後が入る。見直す日の朝に resume が来るので、そこに書かれたとおりに見直す。催促も、いつもどおり draft で出す。"
         )
     } else {
         String::new()

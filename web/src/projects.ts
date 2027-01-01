@@ -74,11 +74,17 @@ export function inTurnOrder(threads: Thread[]): Thread[] {
   );
 }
 
-export function dueLabel(due: string, now: number): Label {
+/** While the others have the turn, it is the day on which the agent looks again, and the user has nothing to do. */
+export const dueOf = ({ turn, due }: Thread, now: number): Label | null => {
+  if (due === null || turn === "done") return null;
+  return turn === "them" ? { text: dueLabel(due, now, "見直す日").text, tone: "quiet" } : dueLabel(due, now);
+};
+
+export function dueLabel(due: string, now: number, name = "期限"): Label {
   const [year = 0, month = 1, date = 1] = due.split("-").map(Number);
-  if (day(now) === new Date(year, month - 1, date).toDateString()) return { text: "期限 今日", tone: "bad" };
+  if (day(now) === new Date(year, month - 1, date).toDateString()) return { text: `${name} 今日`, tone: "bad" };
   const isOver = new Date(year, month - 1, date).getTime() < now;
-  return isOver ? { text: `期限 ${month}/${date} を過ぎた`, tone: "bad" } : { text: `期限 ${month}/${date}`, tone: "quiet" };
+  return isOver ? { text: `${name} ${month}/${date} を過ぎた`, tone: "bad" } : { text: `${name} ${month}/${date}`, tone: "quiet" };
 }
 
 /** Works with records to show. The others fit in their row. */

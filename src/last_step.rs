@@ -26,6 +26,7 @@ DROP TABLE production_pulls;
 DROP TABLE production_items;
 DROP TABLE releases;
 ALTER TABLE threads DROP COLUMN waiting_since;
+ALTER TABLE threads DROP COLUMN is_looked_at;
 ALTER TABLE works DROP COLUMN later_reach;
 ALTER TABLE works DROP COLUMN thread;
 ALTER TABLE works DROP COLUMN narrowing;

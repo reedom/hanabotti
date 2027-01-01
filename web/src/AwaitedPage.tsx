@@ -2,16 +2,17 @@ import { type AwaitedAnswer, awaitedOf, daysText } from "./awaited";
 import { Bar } from "./Bar";
 import type { BoardBody } from "./generated/BoardBody";
 import { Linked } from "./Linked";
-import { dueLabel, hasPage } from "./projects";
+import { dueOf, hasPage } from "./projects";
 
 function Answer({ answer: { work, thread, since, tasks }, now }: { answer: AwaitedAnswer; now: number }) {
   const days = daysText(since, now);
+  const due = dueOf(thread, now);
   const page = hasPage(work) ? `/projects/${work.id}` : null;
   return (
     <li data-part={`やり取り「${thread.title}」`}>
       <p className="labels">
         <span>{days ? `${days}待っている` : "待ち始めたばかり"}</span>
-        {thread.due && <span data-tone="quiet">{dueLabel(thread.due, now).text}</span>}
+        {due && <span data-tone={due.tone}>{due.text}</span>}
       </p>
       <p><b><Linked text={thread.title} /></b></p>
       {thread.next && <p><Linked text={thread.next} /></p>}

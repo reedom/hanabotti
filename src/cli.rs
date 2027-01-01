@@ -113,7 +113,7 @@ pub const USAGE: &str = "usage:
   hanabotti production done|drop|open ITEM    somebody did it, nobody has to do it after all, or it is left to do again
   hanabotti production release < JSON         (name, date: 2027-01-20, and either link: where the date stands, or user_request: the words of the user as they
                                               are), and returns its number. Only the user changes the date, in the app
-  hanabotti thread set MESSAGE-LINK < JSON    (title, turn: me|them|done, next, due: 2026-12-25)
+  hanabotti thread set MESSAGE-LINK < JSON    (title, turn: me|them|done, next, due: 2026-12-25; with them, due is the day to look again)
   hanabotti watch add|remove MESSAGE-LINK|CHANNEL-ID
   hanabotti ask [--stops PULLS]               reads {\"title\", \"background\", \"effect\", \"advice\", \"choices\": [{\"label\", \"detail\"}], \"is_multiple\", \"panels\": [{\"title\", \"rows\": [[\"left\", \"right\"]]}], \"documents\": [DOCUMENT], \"follows\": QUESTION whose answer led to this one, \"blocks\", \"action\"}
                                               blocks is required: {\"text\": what stands still, \"tasks\": [TASK]}, or null without an action. The tasks become \"waiting\"
