@@ -505,6 +505,10 @@ button.danger {
   padding-bottom: 6px;
 }
 
+.topics > .range-card {
+  margin: 6px 14px 0 18px;
+}
+
 .topics-order {
   display: flex;
   align-items: center;
