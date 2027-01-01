@@ -18,12 +18,13 @@ test("待っているものを、種類ごとの言葉で出す", () => {
     "PR shop#12 の QA での確認",
     "PR shop#12",
   ]);
-  const thread = { kind: "thread", id: 4, title: "経理への確認" } as const;
+  const thread = { kind: "thread", id: 4, title: "経理への確認", waiting_since: null } as const;
   expect(said({ kind: "task", id: 3, title: "値段を決める", is_in_build: false }, thread, { kind: "other", text: "経理の締め" })).toEqual([
     "「値段を決める」の終わり",
     "「経理への確認」の返事",
     "経理の締め",
   ]);
+  expect(said({ ...thread, waiting_since: new Date(2026, 11, 23).getTime() })).toEqual(["「経理への確認」の返事（3 日）"]);
   expect(said({ kind: "date", date: "2027-01-07" }, { kind: "date", date: "2027-12-01" })).toEqual(["1/7", "2027/12/1"]);
 });
 
@@ -31,7 +32,7 @@ test("リンクは、ページの中か GitHub を開く", () => {
   const waits = waiting(
     { kind: "task", id: 3, title: null, is_in_build: false },
     { kind: "task", id: 5, title: null, is_in_build: true },
-    { kind: "thread", id: 4, title: "経理への確認" },
+    { kind: "thread", id: 4, title: "経理への確認", waiting_since: null },
     { kind: "pull", repo: "acme/shop", number: 12, next: "merge" },
     { kind: "date", date: "2027-01-07" },
   );

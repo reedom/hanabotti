@@ -187,9 +187,10 @@ pub(crate) fn follow_sent(
     let title: String = about.trim().lines().next().unwrap_or_default().chars().take(TITLE_LENGTH).collect();
     // What the agent wrote about the conversation stays.
     connection.execute(
-        "INSERT INTO threads (work, channel, thread_ts, title, turn, next, place, link, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8)
-         ON CONFLICT (work, channel, thread_ts) DO UPDATE SET turn = excluded.turn, updated_at = excluded.updated_at",
+        "INSERT INTO threads (work, channel, thread_ts, title, turn, next, place, link, updated_at, waiting_since)
+         VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?8)
+         ON CONFLICT (work, channel, thread_ts) DO UPDATE SET turn = excluded.turn, updated_at = excluded.updated_at,
+             waiting_since = coalesce(waiting_since, excluded.waiting_since)",
         params![question.work, spot.channel, thread_ts, title, Turn::Them, spot.place, spot.link, now],
     )?;
     Ok(())
@@ -205,7 +206,13 @@ pub async fn receive<S: History>(
 ) -> Result<()> {
     let is_own = message.user.as_deref() == Some(&slack.self_user_id);
     let mut followers = ledger.lock().expect("no panics while locked").followers(message, is_own)?;
-    if followers.is_empty() {
+    let thread_ts = message.thread_ts.as_ref().unwrap_or(&message.ts);
+    // A work may have the message already, as something that is for the user.
+    let is_awaited = !is_own && {
+        let ledger = ledger.lock().expect("no panics while locked");
+        projects::is_awaited(&ledger.connection, &message.channel, thread_ts, message.sent_at())?
+    };
+    if followers.is_empty() && !is_awaited {
         return Ok(());
     }
     let deadline = Instant::now() + LOOKUP_TIMEOUT;
@@ -223,6 +230,9 @@ pub async fn receive<S: History>(
     let text = replace_mentions(api, &with_links(&message.text), "@", deadline).await;
     let link = message_link(slack, &message.channel, &message.ts, message.thread_ts.as_deref());
     let mut ledger = ledger.lock().expect("no panics while locked");
+    if is_awaited && !is_app {
+        projects::end_wait(&ledger.connection, &message.channel, thread_ts, message.sent_at())?;
+    }
     for follower in &followers {
         let post = Post {
             is_own,
@@ -550,6 +560,37 @@ mod tests {
         scene.ledger.lock().unwrap().read_inbox(scene.works[0].1, NOW).unwrap();
         scene.receive(&message("C8", "105.0", Some("101.0"), "U1")).await;
         assert_eq!(scene.inbox(0).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn answer_of_somebody_else_ends_the_wait() {
+        let thread = spot("C1", Some("100.0"), false);
+        let scene = scene(&[thread.clone(), spot("D1", Some("100.0"), true)]);
+        let wait = |index: usize, spot: &Spot, now| {
+            let talk = projects::Talk { title: "The limit".into(), turn: Turn::Them, next: String::new(), due: None };
+            scene.ledger.lock().unwrap().set_thread(scene.works[index].0, spot, &talk, 100_000, now).unwrap();
+        };
+        let since = |index: usize| {
+            let thread = scene.ledger.lock().unwrap().board().unwrap().remove(index).about.threads.remove(0);
+            (thread.turn, thread.waiting_since)
+        };
+        wait(0, &thread, 101_000);
+        scene.receive(&message("C1", "102.0", Some("100.0"), &config().self_user_id)).await;
+        scene.receive(&message("C1", "103.0", Some("100.0"), "U_APP")).await;
+        scene.receive(&message("C1", "104.0", Some("99.0"), "U2")).await;
+        scene.receive(&message("C1", "100.5", Some("100.0"), "U2")).await;
+        assert_eq!(since(0), (Turn::Them, Some(101_000)));
+        let sql = "INSERT INTO deliveries (source_id, work, kind, detail, created_at)
+                   VALUES ('event:slack:C1:105.0:' || ?1, ?1, '\"event\"', '{}', 1)";
+        scene.ledger.lock().unwrap().connection.execute(sql, [scene.works[0].0]).unwrap();
+        scene.receive(&message("C1", "105.0", Some("100.0"), "U2")).await;
+        assert_eq!(since(0), (Turn::Them, None), "it came as an event before");
+        wait(0, &thread, 106_000);
+        scene.receive(&message("C1", "105.0", Some("100.0"), "U2")).await;
+        assert_eq!(since(0), (Turn::Them, Some(106_000)), "the same answer does not end the next wait");
+        wait(1, &spot("D1", Some("100.0"), true), 101_000);
+        scene.receive(&message("D1", "102.0", None, "U2")).await;
+        assert_eq!(since(1), (Turn::Them, None));
     }
 
     #[tokio::test]

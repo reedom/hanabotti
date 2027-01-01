@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { AgentButton } from "./AgentButton";
 import type { OnReport } from "./api";
 import { numberIn, useArrival, useHash } from "./arrival";
+import { daysText } from "./awaited";
 import { Bar, Extra } from "./Bar";
 import { Columns } from "./Columns";
 import { WorkMenu } from "./CloseButton";
@@ -85,13 +86,16 @@ function Notes({ notes, now }: { notes: Note[]; now: number }) {
 function ThreadRow({ thread, now }: { thread: Thread; now: number }) {
   const turn = TURNS[thread.turn];
   const due = thread.due === null || thread.turn === "done" ? null : dueLabel(thread.due, now);
+  const days = daysText(thread.waiting_since, now);
   return (
     <li id={`thread-${thread.id}`} data-part={`やり取り「${thread.title}」`}>
       <p className="labels">
         <span className={thread.turn === "me" ? "waiting" : undefined} data-tone={thread.turn === "me" ? undefined : turn.tone}>
           {turn.text}
         </span>
-        {due && <span data-tone={due.tone}>{due.text}</span>}
+        {days && <span>{days}待っている</span>}
+        {/* While the others have the turn, the user has nothing to do. */}
+        {due && <span data-tone={thread.turn === "them" ? "quiet" : due.tone}>{due.text}</span>}
       </p>
       <p>
         <b><Linked text={thread.title} /></b>

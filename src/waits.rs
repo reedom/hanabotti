@@ -83,6 +83,9 @@ pub enum Awaited {
         #[cfg_attr(test, ts(type = "number"))]
         id: i64,
         title: String,
+        /// None when somebody has answered, until the agent has looked at it.
+        #[cfg_attr(test, ts(type = "number | null"))]
+        waiting_since: Option<i64>,
     },
     Date {
         date: String,
@@ -228,9 +231,12 @@ impl WaitsFor {
                 Awaited::Pull { repo, number, next }
             }
             WaitsFor::Thread(id) => {
-                let sql = "SELECT title FROM threads WHERE id = ?1";
-                let title: Option<String> = connection.query_row(sql, [id], |row| row.get(0)).optional()?;
-                Awaited::Thread { id, title: title.unwrap_or_else(|| format!("やり取り {id}")) }
+                let sql = "SELECT title, iif(closed_at IS NULL, waiting_since, NULL)
+                           FROM threads JOIN works ON works.id = work WHERE threads.id = ?1";
+                let found: Option<(String, Option<i64>)> =
+                    connection.query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+                let (title, waiting_since) = found.unwrap_or_else(|| (format!("やり取り {id}"), None));
+                Awaited::Thread { id, title, waiting_since }
             }
             WaitsFor::Date(date) => Awaited::Date { date },
             WaitsFor::Other(text) => Awaited::Other { text },

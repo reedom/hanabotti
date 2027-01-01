@@ -22,6 +22,7 @@ UPDATE pulls SET last_reason = NULL;
 /// The later versions are so small that they go with this one.
 #[cfg(test)]
 pub(crate) const UNDO: &str = "
+ALTER TABLE threads DROP COLUMN waiting_since;
 ALTER TABLE works DROP COLUMN later_reach;
 ALTER TABLE works DROP COLUMN thread;
 ALTER TABLE works DROP COLUMN narrowing;

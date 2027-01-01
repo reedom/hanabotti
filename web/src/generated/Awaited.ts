@@ -12,4 +12,8 @@ is_in_build: boolean, } | { "kind": "pull", repo: string, number: number,
 /**
  * The step that comes next.
  */
-next: Step, } | { "kind": "thread", id: number, title: string, } | { "kind": "date", date: string, } | { "kind": "other", text: string, };
+next: Step, } | { "kind": "thread", id: number, title: string, 
+/**
+ * None when somebody has answered, until the agent has looked at it.
+ */
+waiting_since: number | null, } | { "kind": "date", date: string, } | { "kind": "other", text: string, };

@@ -22,6 +22,7 @@ const thread = (id: number, turn: Thread["turn"], due: string | null): Thread =>
   place: "#support",
   link: "https://acme.slack.com/x",
   updated_at: id,
+  waiting_since: null,
 });
 
 describe("byState", () => {

@@ -217,6 +217,9 @@ pub struct Thread {
     pub link: String,
     #[cfg_attr(test, ts(type = "number"))]
     pub updated_at: i64,
+    /// Since when it is the turn of the others, who have not answered yet. None for a work that the user has ended.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub waiting_since: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -299,6 +302,12 @@ CREATE TABLE watches (
     UNIQUE (work, channel, thread_ts)
 );
 ALTER TABLE outbox ADD COLUMN ts TEXT;
+";
+
+/// Nobody knows when the waits from before began.
+pub(crate) const ANSWER_CHANGES: &str = "
+ALTER TABLE threads ADD COLUMN waiting_since INTEGER;
+UPDATE threads SET waiting_since = updated_at WHERE turn = 'them';
 ";
 
 pub(crate) const STAGE_4C_CHANGES: &str = "
@@ -446,7 +455,9 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
         )?,
         threads: rows(
             connection,
-            "SELECT id, title, turn, next, due, place, link, updated_at FROM threads WHERE work = ?1 ORDER BY id",
+            "SELECT id, title, turn, next, due, place, link, updated_at,
+                 iif((SELECT closed_at FROM works WHERE id = work) IS NULL, waiting_since, NULL)
+             FROM threads WHERE work = ?1 ORDER BY id",
             work,
             |row| {
                 Ok(Thread {
@@ -458,6 +469,7 @@ pub(crate) fn about(connection: &Connection, work: i64) -> Result<About> {
                     place: row.get(5)?,
                     link: row.get(6)?,
                     updated_at: row.get(7)?,
+                    waiting_since: row.get(8)?,
                 })
             },
         )?,
@@ -487,6 +499,22 @@ pub(crate) fn forget(connection: &Connection, work: i64) -> rusqlite::Result<()>
     for table in ["work_tickets", "tasks", "notes", "threads", "watches"] {
         connection.execute(&format!("DELETE FROM {table} WHERE work = ?1"), [work])?;
     }
+    Ok(())
+}
+
+/// What the others wrote before the wait began is no answer. Nobody has to answer a direct message in its thread. The
+/// turn stays until the agent has read the answer, and tells whose it is.
+const IS_ANSWERED: &str = "channel = ?1 AND waiting_since < ?3 AND (thread_ts = ?2 OR EXISTS (
+    SELECT 1 FROM watches WHERE watches.work = threads.work AND watches.channel = threads.channel AND is_direct))";
+
+pub(crate) fn is_awaited(connection: &Connection, channel: &str, thread_ts: &str, sent_at: i64) -> Result<bool> {
+    let sql = format!("SELECT EXISTS (SELECT 1 FROM threads WHERE {IS_ANSWERED})");
+    Ok(connection.query_row(&sql, params![channel, thread_ts, sent_at], |row| row.get(0))?)
+}
+
+pub(crate) fn end_wait(connection: &Connection, channel: &str, thread_ts: &str, sent_at: i64) -> Result<()> {
+    let sql = format!("UPDATE threads SET waiting_since = NULL WHERE {IS_ANSWERED}");
+    connection.execute(&sql, params![channel, thread_ts, sent_at])?;
     Ok(())
 }
 
@@ -791,10 +819,11 @@ impl Ledger {
         let thread_ts = spot.thread_ts.as_deref().context("a conversation is a thread, not a channel")?;
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
-            "INSERT INTO threads (work, channel, thread_ts, title, turn, next, due, place, link, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "INSERT INTO threads (work, channel, thread_ts, title, turn, next, due, place, link, updated_at, waiting_since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?5 = ?11, ?10, NULL))
              ON CONFLICT (work, channel, thread_ts) DO UPDATE SET title = excluded.title, turn = excluded.turn,
-                 next = excluded.next, due = excluded.due, updated_at = excluded.updated_at",
+                 next = excluded.next, due = excluded.due, updated_at = excluded.updated_at,
+                 waiting_since = iif(excluded.turn = ?11, coalesce(waiting_since, excluded.waiting_since), NULL)",
             params![
                 work,
                 spot.channel,
@@ -805,7 +834,8 @@ impl Ledger {
                 talk.due,
                 spot.place,
                 spot.link,
-                now
+                now,
+                Turn::Them
             ],
         )?;
         watch(&transaction, work, spot, since)?;
@@ -1129,6 +1159,37 @@ mod tests {
         assert_eq!((about.threads[0].turn, about.threads[0].due.as_deref()), (Turn::Me, Some("2026-12-25")));
         assert_eq!(about.watches, [spot("C1", Some("1.1"))]);
         assert!(ledger.set_thread(work, &spot("C1", None), &talk(Turn::Me), 3, 3).is_err());
+    }
+
+    #[test]
+    fn wait_for_an_answer_begins_when_it_is_the_turn_of_the_others() {
+        let (_directory, mut ledger, work) = project();
+        let mut since = |turn, title: &str, now| {
+            let talk = Talk { title: title.into(), ..talk(turn) };
+            ledger.set_thread(work, &spot("C1", Some("1.1")), &talk, now, now).unwrap();
+            ledger.board().unwrap()[0].about.threads[0].waiting_since
+        };
+        assert_eq!(since(Turn::Me, "The limit", 2), None);
+        assert_eq!(since(Turn::Them, "The limit", 3), Some(3));
+        assert_eq!(since(Turn::Them, "The limit of exports", 4), Some(3));
+        assert_eq!(since(Turn::Done, "The limit", 5), None);
+        assert_eq!(since(Turn::Them, "The limit", 6), Some(6));
+        ledger.close_work(work, 7).unwrap().unwrap();
+        let thread = about(&ledger.connection, work).unwrap().threads.remove(0);
+        assert_eq!(thread.waiting_since, None, "nobody waits for a work that has ended");
+    }
+
+    #[test]
+    fn version_58_counts_the_waits_from_the_last_change() {
+        let (directory, mut ledger, work) = project();
+        ledger.set_thread(work, &spot("C1", Some("1.1")), &talk(Turn::Them), 2, 2).unwrap();
+        ledger.set_thread(work, &spot("C1", Some("2.1")), &talk(Turn::Me), 3, 3).unwrap();
+        let sql = "ALTER TABLE threads DROP COLUMN waiting_since; PRAGMA user_version = 58;";
+        ledger.connection.execute_batch(sql).unwrap();
+        drop(ledger);
+        let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
+        let threads = ledger.board().unwrap().remove(0).about.threads;
+        assert_eq!(threads.iter().map(|one| one.waiting_since).collect::<Vec<_>>(), [Some(2), None]);
     }
 
     #[test]
