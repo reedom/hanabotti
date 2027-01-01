@@ -534,6 +534,31 @@ pub(crate) fn end_wait(connection: &Connection, channel: &str, thread_ts: &str, 
     Ok(())
 }
 
+/// Whether the link is a ticket or a pull request of the work, of its project or of its build.
+fn has_comments(connection: &Connection, work: i64, url: &Url) -> Result<bool> {
+    let parts: Vec<&str> = url.path_segments().map(Iterator::collect).unwrap_or_default();
+    const GROUP: &str =
+        "SELECT id FROM works WHERE coalesce(project, id) = (SELECT coalesce(project, id) FROM works WHERE id = ?1)";
+    Ok(match (url.host_str(), &parts[..]) {
+        (Some("github.com"), [owner, name, "pull", number, ..]) => {
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM pulls WHERE lower(repo) = lower(?2) AND number = ?3 AND work IN ({GROUP}))"
+            );
+            let number: Option<i64> = number.parse().ok();
+            connection.query_row(&sql, params![work, format!("{owner}/{name}"), number], |row| row.get(0))?
+        }
+        (Some("linear.app"), [_, "issue", key, ..]) => {
+            let sql = format!(
+                "SELECT EXISTS (SELECT 1 FROM work_tickets WHERE key = upper(?2) AND work IN ({GROUP}))
+                     OR EXISTS (SELECT 1 FROM tickets JOIN work_tickets ON parent = work_tickets.key
+                                WHERE tickets.key = upper(?2) AND work IN ({GROUP}))"
+            );
+            connection.query_row(&sql, params![work, key], |row| row.get(0))?
+        }
+        _ => false,
+    })
+}
+
 fn save_thread(connection: &Connection, work: i64, spot: &Spot, talk: &Talk, now: i64) -> Result<()> {
     let thread_ts = spot.thread_ts.as_deref().context("a conversation is a thread, not a channel")?;
     if talk.turn == Turn::Them
@@ -879,18 +904,22 @@ impl Ledger {
         is_unreadable: Option<bool>,
         now: i64,
     ) -> Result<()> {
-        let host = Url::parse(link)
-            .ok()
-            .filter(|url| url.scheme() == "https")
-            .and_then(|url| Some(url.host_str()?.to_string()));
-        let Some(place) = host.filter(|_| !link.contains(|letter: char| letter.is_control() || letter.is_whitespace()))
-        else {
+        let url = Url::parse(link).ok().filter(|url| url.scheme() == "https");
+        let Some((url, place)) = url.and_then(|url| url.host_str().map(str::to_string).map(|host| (url, host))) else {
             bail!("a conversation outside of Slack is a link that begins with https://");
         };
+        if link.contains(|letter: char| letter.is_control() || letter.is_whitespace()) {
+            bail!("a link has no spaces");
+        }
         // The link stands for the conversation, where Slack has a channel and a time.
         let spot =
             Spot { channel: String::new(), thread_ts: Some(link.into()), place, link: link.into(), is_direct: false };
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if has_comments(&transaction, work, &url)? {
+            bail!(
+                "the comments on your tickets and pull requests come to you as an event, so they need no conversation"
+            );
+        }
         save_thread(&transaction, work, &spot, talk, now)?;
         transaction.execute(
             "UPDATE threads SET heard_by = CASE WHEN ?3 THEN ?4 WHEN ?3 IS NULL AND heard_by = ?4 THEN ?4 ELSE ?5 END,

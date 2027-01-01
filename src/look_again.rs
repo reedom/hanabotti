@@ -54,10 +54,13 @@ fn is_time(connection: &Connection, now: i64) -> Result<bool> {
     Ok(connection.query_row(sql, [now, HOURS[0], HOURS[1]], |row| row.get(0))?)
 }
 
+/// An agent that has not read the last one, because it waits for the user for days, gets no second.
 fn grouped(connection: &Connection, condition: &str, today: &str) -> Result<Vec<(i64, String)>> {
     let sql = format!(
         "SELECT work, group_concat(threads.id, '、') FROM threads JOIN works ON works.id = work
          WHERE turn = ?1 AND waiting_since IS NOT NULL AND removed_at IS NULL AND closed_at IS NULL AND {condition}
+         AND NOT EXISTS (SELECT 1 FROM deliveries WHERE deliveries.work = works.id AND source_id LIKE 'look-again:%'
+             AND read_at IS NULL)
          GROUP BY work"
     );
     let mut statement = connection.prepare_cached(&sql)?;
@@ -139,6 +142,7 @@ impl Ledger {
 mod tests {
     use super::*;
     use crate::build::tests::building;
+    use crate::ledger::tests::pull;
     use crate::projects::{self, HeardBy, Spot, Talk};
 
     const DAY: i64 = 24 * 60 * 60_000;
@@ -261,6 +265,35 @@ mod tests {
         drop(ledger);
         let ledger = Ledger::open(&directory.path().join("data/test.db")).unwrap();
         assert_eq!(ledger.board().unwrap()[0].about.threads[0].heard_by, HeardBy::Hanabotti);
+    }
+
+    #[test]
+    fn unread_news_does_not_pile_up() {
+        let (_directory, mut ledger, session, _) = building();
+        set_outside(&mut ledger, Turn::Them, None, friday());
+        for day in [3, 4, 5] {
+            ledger.wake_due(friday() + day * DAY).unwrap();
+        }
+        assert_eq!(news(&mut ledger, session, friday() + 5 * DAY).len(), 0, "only the look of the first day came");
+        assert_eq!(news(&mut ledger, session, friday() + 5 * DAY + 1).len(), 1, "then the day that came in between");
+    }
+
+    #[test]
+    fn own_tickets_and_pull_requests_need_no_look() {
+        let (_directory, mut ledger, ..) = building();
+        ledger.add_pull(2, &pull(1), None).unwrap();
+        let talk = Talk { title: "Limits".into(), turn: Turn::Me, next: String::new(), due: None };
+        let mut is_taken = |link: &str| ledger.set_outside_thread(WORK, link, &talk, None, friday()).is_ok();
+        for own in [
+            "https://github.com/acme/app/pull/1#issuecomment-1",
+            "https://github.com/Acme/app/pull/1/files",
+            "https://linear.app/acme/issue/DEMO-1/add-cart#comment-1",
+        ] {
+            assert!(!is_taken(own), "{own}");
+        }
+        for other in ["https://github.com/acme/app/pull/2", "https://linear.app/acme/issue/DEMO-2", PAGE] {
+            assert!(is_taken(other), "{other}");
+        }
     }
 
     #[test]
