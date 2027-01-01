@@ -211,6 +211,15 @@ fn unmerged_pulls(connection: &Connection, whole: &Whole) -> Result<Vec<(PullKey
     Ok(pulls.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The nearest end that the user chose for a task in it.
+fn end_of_tasks(connection: &Connection, pull: &PullKey) -> Result<Option<Step>> {
+    let sql = "SELECT reach FROM tasks JOIN task_pulls ON task = tasks.id
+               WHERE repo = ?1 AND number = ?2 AND reach IS NOT NULL";
+    let mut statement = connection.prepare_cached(sql)?;
+    let ends = statement.query_map(params![pull.repo, pull.number], |row| row.get(0))?;
+    Ok(ends.collect::<rusqlite::Result<Vec<Step>>>()?.into_iter().min())
+}
+
 /// As far as the steps of the pull request allow.
 fn bring(connection: &Connection, pull: &PullKey, wish: Step, by: ReachBy, now: i64) -> Result<Result<(), Refused>> {
     let progress = progress(connection, pull)?.with_context(|| format!("{pull} is not registered"))?;
@@ -248,6 +257,7 @@ impl Ledger {
             return Ok(Err(Refused::Invalid("範囲を選べる仕事ではありません")));
         };
         let narrowing = whole.narrowing.take();
+        let is_taken_back = reach.is_none();
         let wishes: Vec<(PullKey, Step, ReachBy)> = match (reach, narrowing) {
             (Some(reach), _) => {
                 set_whole(&transaction, &whole, reach)?;
@@ -268,7 +278,11 @@ impl Ledger {
             }
             (None, None) => return Ok(Err(Refused::Invalid("範囲は、もう別に選ばれています"))),
         };
-        for (pull, wish, by) in wishes {
+        for (pull, mut wish, by) in wishes {
+            // A task may have joined it while it stopped earlier.
+            if is_taken_back && by != ReachBy::User {
+                wish = end_of_tasks(&transaction, &pull)?.map_or(wish, |end| wish.min(end));
+            }
             if let Err(refused) = bring(&transaction, &pull, wish, by, now)? {
                 return Ok(Err(refused));
             }
@@ -530,6 +544,23 @@ mod tests {
         ledger.set_reaches(&[own(3, Step::Pull)], 4).unwrap().unwrap();
         ledger.set_range(PROJECT, None, 5).unwrap().unwrap();
         assert_eq!(reaches(&ledger), [Step::Qa, Step::Qa, Step::Pull, Step::Pull, Step::Qa, Step::Pull]);
+    }
+
+    #[test]
+    fn taking_it_back_stops_where_a_task_that_joined_does() {
+        let (_directory, mut ledger, builder) = with_pulls();
+        let mut task = |reach| {
+            let new = NewTask { title: "Sort".into(), paths: Some(vec![]), ..NewTask::default() };
+            let task = ledger.add_task(BUILD, &new, 2).unwrap();
+            ledger.set_task_reach(task, Some(reach)).unwrap().unwrap();
+            task
+        };
+        let (ends, narrowed) = (task(Step::Pull), task(Step::Merge));
+        ledger.narrow(PROJECT, Step::Pull, "stop", 3).unwrap();
+        ledger.set_pull_tasks(builder, &pull(1), &[ends], 4).unwrap();
+        ledger.set_pull_tasks(builder, &pull(2), &[narrowed], 4).unwrap();
+        ledger.set_range(PROJECT, None, 5).unwrap().unwrap();
+        assert_eq!(reaches(&ledger), [Step::Pull, Step::Merge, Step::Dev]);
     }
 
     #[test]
