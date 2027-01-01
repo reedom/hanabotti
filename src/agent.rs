@@ -203,6 +203,7 @@ fn producing(program: &str) -> String {
 - 先に済ませるものは needs に書く。ほかの項目は {{\"item\": 番号}}、PR は {{\"pull\": \"OWNER/NAME#番号\"}}、そのほかは {{\"other\": \"<短い文>\"}}。other が済んだことは hanabotti には分からないので、済んだら needs から外す。
 - release を省くと、いちばん近いリリースのものになる。ほかのリリースなら番号、時期が決まっていなければ null を入れる。リリースは「{program} production release」に {{\"name\": \"\", \"date\": \"2027-01-20\", \"link\": \"<日付が書いてある所>\"}} を渡して足す。リンクが無ければ、link の代わりに \"user_request\": \"<オーナーの言葉のまま>\" を渡す。どちらも無ければ足さない。日付を変えられるのはオーナーだけで、アプリの画面から変える。
 - 変わったら「{program} production set 番号」に、変わったものだけを渡して直す。済んだら「{program} production done 番号」、要らなくなったら「{program} production drop 番号」。いまある項目とリリースは「{program} status」の production にある。足す前に、同じものが無いかを見る。変えられるのは、この仕事の項目だけ。
+- who が agent の項目ができるようになると、resume が来る。項目の PR がマージされずに閉じられたときも来るので、直すか外すかを決める。
 - ここに足しても、本番での操作をしてよいことにはならない。本番での操作が要るものは、いまの決まりのとおり ask で確かめる。"
     )
 }

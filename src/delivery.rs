@@ -10,6 +10,7 @@ use crate::ledger::{
     CheckState, DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus, insert_pull, save_status,
 };
 use crate::pause;
+use crate::production;
 use crate::projects::WorkKind;
 #[cfg(test)]
 use crate::questions::Refused;
@@ -1041,6 +1042,7 @@ impl Ledger {
         build::wake_quiet(&transaction, QUIET_LIMIT_MS, now)?;
         build::tell_projects_of_ends(&transaction, now)?;
         waits::tell(&transaction, now)?;
+        production::tell(&transaction, now)?;
         for (work, pull) in &quiet {
             if !due.contains(pull) && open_steps(&transaction, *work, true)?.contains(pull) {
                 resume(&transaction, pull, now)?;
