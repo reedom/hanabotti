@@ -83,12 +83,9 @@ export function entryOf(production: Production | undefined, now: number): string
 const RANK = new Map(GROUPS.map(({ group }, index) => [group, index]));
 
 /** In the order of the groups. */
-export function byWork(items: ProductionItem[]): { work: number; name: string; items: ProductionItem[] }[] {
+export function byWork(items: ProductionItem[]): { work: number; items: ProductionItem[] }[] {
   const sorted = items.toSorted((left, right) => (RANK.get(groupOf(left)) ?? 0) - (RANK.get(groupOf(right)) ?? 0));
-  return [...new Set(items.map(({ work }) => work))].map((work) => {
-    const own = sorted.filter((item) => item.work === work);
-    return { work, name: own[0]?.work_name ?? "", items: own };
-  });
+  return [...new Set(items.map(({ work }) => work))].map((work) => ({ work, items: sorted.filter((item) => item.work === work) }));
 }
 
 /** What the page sends. What it leaves out stays as it was. */

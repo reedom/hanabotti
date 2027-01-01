@@ -88,7 +88,7 @@ function Item({ item, board, change, view }: Shared & { item: ProductionItem; vi
   const who = nameOfWho(item.who);
   const state = item.pull?.state === "closed" && isLeft(item) ? "PR はマージされずに閉じられた。" : "";
   return (
-    <li className="production-item" data-state={item.state} data-about={item.work} data-part={`本番に出すまでの項目「${item.text}」`}>
+    <li className="production-item" data-state={item.state} data-about={item.work} data-part={`本番に出すまでの項目 ${item.id}「${item.text}」`}>
       <LinksOf work={item.work}>
         {canMove ? (
           <button type="button" className="production-check" data-done={isDone} disabled={isBusy} aria-label={`${label}: ${item.text}`} title={label} onClick={toggle} />
@@ -165,8 +165,8 @@ function ReleasePart({ part: { release, items, left }, view, now, ...shared }: S
             const own = kept.filter((item) => groupOf(item) === group);
             return own.length > 0 && <section key={group}><h3>{name} <small>{own.length} 件{about && `　${about}`}</small></h3>{rows(own)}</section>;
           })
-        : byWork(kept).map(({ work, name, items }) => (
-            <section key={work}><h3>{name} <small>残り {items.filter(isLeft).length} 件</small></h3>{rows(items)}</section>
+        : byWork(kept).map(({ work, items }) => (
+            <section key={work}><h3>{items[0] && <WorkName item={items[0]} board={shared.board} />} <small>残り {items.filter(isLeft).length} 件</small></h3>{rows(items)}</section>
           ))}
       {dropped.length > 0 && <details><summary>外したもの {dropped.length} 件</summary>{rows(dropped)}</details>}
     </section>

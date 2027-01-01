@@ -369,9 +369,12 @@ fn has_circle(rows: &[Row]) -> bool {
     false
 }
 
+/// For one sentence that the user reads in a list.
+const LONGEST_LINE: usize = 300;
+
 fn require_line(name: &str, text: &str) -> Result<()> {
-    if text.trim().is_empty() || text.contains(char::is_control) {
-        bail!("{name} is one line that is not empty");
+    if text.trim().is_empty() || text.contains(char::is_control) || text.chars().count() > LONGEST_LINE {
+        bail!("{name} is one line of at most {LONGEST_LINE} characters that is not empty");
     }
     Ok(())
 }
@@ -736,6 +739,7 @@ mod tests {
         assert_eq!((again.state, again.ended_at, again.text.as_str()), (ItemState::Open, None, "Merge the API"));
         let nobody = ItemChange { who: Some(Who::Other(" ".into())), ..ItemChange::default() };
         assert!(ledger.change_item_for_user(id, nobody, NOW).unwrap().is_err());
+        assert!(ledger.add_item(WORK, new(&"x".repeat(LONGEST_LINE + 1)), NOW).is_err());
     }
 
     #[test]
