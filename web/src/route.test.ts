@@ -53,10 +53,10 @@ describe("stopOf", () => {
     expect(at({ checks: passed })).toEqual(["merge", "moving", "マージ待ち"]);
     expect(at({ checks: [], is_without_ci: true })).toEqual(["merge", "moving", "マージ待ち"]);
     expect(at({ checks: passed, merge_block: "review" })).toEqual(["merge", "moving", "レビュー待ち"]);
-    expect(at({ checks: passed, reach: "pull", left: ["merge"] })).toEqual(["pull", "ended", "PR の作成まで完了"]);
+    expect(at({ checks: passed, reach: "pull", left: ["merge"] })).toEqual(["pull", "ended", "PR 作成までで止まっている"]);
     expect(at({ state: "merged", checks: passed })).toEqual(["dev", "moving", "dev の確認待ち"]);
     expect(at({ state: "merged", done: "dev" })).toEqual(["qa", "moving", "QA の確認待ち"]);
-    expect(at({ state: "merged", reach: "merge" })).toEqual(["merge", "ended", "マージまで完了"]);
+    expect(at({ state: "merged", reach: "merge" })).toEqual(["merge", "ended", "マージまでで止まっている"]);
     expect(at({ state: "merged", last: "merge" })).toEqual(["merge", "ended", "マージまで完了"]);
     expect(at(over)).toEqual(["qa", "ended", "QA の確認まで完了"]);
   });

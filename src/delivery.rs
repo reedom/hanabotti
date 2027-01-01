@@ -10,6 +10,7 @@ use crate::ledger::{
     CheckState, DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus, insert_pull, save_status,
 };
 use crate::pause;
+use crate::projects::WorkKind;
 #[cfg(test)]
 use crate::questions::Refused;
 use crate::questions::{self, Choice, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, Prompt, QuestionKind, from_word, word};
@@ -302,8 +303,10 @@ pub(crate) fn skip_finished(connection: &Connection) -> Result<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finish {
     pub count: usize,
-    /// None when they went differently far.
-    pub done: Option<Step>,
+    /// How many of them have steps left.
+    pub stopped: usize,
+    /// Where those stopped. None when they went differently far.
+    pub stopped_at: Option<Step>,
     pub left: Vec<Left>,
     /// The environments that nobody looked at for some of them.
     pub unseen: Vec<Step>,
@@ -333,8 +336,8 @@ fn ends(connection: &Connection, work: i64) -> Result<Option<Vec<End>>> {
 
 fn finish(connection: &Connection, work: i64) -> Result<Option<Finish>> {
     let Some(ends) = ends(connection, work)? else { return Ok(None) };
-    let first = ends[0].done;
-    let done = ends.iter().all(|end| end.done == first).then_some(first);
+    let stops: Vec<Step> = ends.iter().filter(|end| !end.left.is_empty()).map(|end| end.done).collect();
+    let stopped_at = stops.first().copied().filter(|first| stops.iter().all(|stop| stop == first));
     let mut unseen = vec![];
     for End { pull, .. } in &ends {
         unseen.extend(results(connection, pull)?.into_iter().filter(|one| !one.is_checked).map(|one| one.step));
@@ -345,7 +348,7 @@ fn finish(connection: &Connection, work: i64) -> Result<Option<Finish>> {
     let mut left: Vec<Left> = ends.into_iter().flat_map(|end| end.left).collect();
     left.sort();
     left.dedup();
-    Ok(Some(Finish { count, done, left, unseen }))
+    Ok(Some(Finish { count, stopped: stops.len(), stopped_at, left, unseen }))
 }
 
 /// The works whose pull requests all came to the end of their reach in this time, and how many each has.
@@ -852,6 +855,19 @@ impl Ledger {
             }
         }
         Ok(finished)
+    }
+
+    /// Where the user lets the pull requests of a work go further. Those of a single work are in its row.
+    pub fn page_of_pulls(&self, work: i64) -> Result<String> {
+        let home: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT ifnull(project, id) FROM works WHERE id = ?1 AND (project IS NOT NULL OR kind IN (?2, ?3))",
+                params![work, WorkKind::Project, WorkKind::Build],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(home.map_or("/".to_string(), |home| format!("/projects/{home}?page=pulls")))
     }
 
     pub fn mark_finish_notified(&mut self, work: i64) -> Result<()> {
@@ -1462,8 +1478,13 @@ mod tests {
         finish_one(&mut ledger, 1);
         assert_eq!(heard(&mut ledger), [], "the other one goes on");
         finish_one(&mut ledger, 2);
-        let made =
-            Finish { count: 2, done: Some(Step::Pull), left: vec![Left::Merge, Left::Dev, Left::Qa], unseen: vec![] };
+        let made = Finish {
+            count: 2,
+            stopped: 2,
+            stopped_at: Some(Step::Pull),
+            left: vec![Left::Merge, Left::Dev, Left::Qa],
+            unseen: vec![],
+        };
         assert_eq!(heard(&mut ledger), [made]);
         // A failure that passes again is nothing new.
         ledger.save_status(&pull(1), &status("a", &[("unit", CheckState::Failed)]), &[], 3).unwrap();
@@ -1474,7 +1495,7 @@ mod tests {
         ledger.set_reach(&[pull(1)], Step::Merge, 5).unwrap().unwrap();
         assert_eq!(heard(&mut ledger), []);
         ledger.set_done(&pull(1), Step::Merge).unwrap();
-        assert_eq!(heard(&mut ledger)[0].done, None, "they went differently far");
+        assert_eq!(heard(&mut ledger)[0].stopped_at, None, "they went differently far");
         // So is another pull request.
         ledger.add_pull(work, &pull(3), None).unwrap();
         assert_eq!(heard(&mut ledger), []);
@@ -1493,7 +1514,10 @@ mod tests {
         ledger.ask(1, &draft, None, 4).unwrap().unwrap();
         let lesson = questions::about_lesson(questions::Depth::Must, "Order".into(), "By date".into(), String::new());
         ledger.ask(1, &lesson, None, 4).unwrap().unwrap();
-        assert_eq!(heard(&mut ledger), [Finish { count: 1, done: Some(Step::Qa), left: vec![], unseen: vec![] }]);
+        assert_eq!(
+            heard(&mut ledger),
+            [Finish { count: 1, stopped: 0, stopped_at: None, left: vec![], unseen: vec![] }]
+        );
     }
 
     #[test]

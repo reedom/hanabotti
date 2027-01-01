@@ -1227,7 +1227,9 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
         }
     }
     for (work, name, finish) in ledger.finished_works()? {
-        if send(finish_body(work, &name, &finish)) {
+        // Where the buttons are that let them go on.
+        let page = if finish.stopped > 0 { Some(ledger.page_of_pulls(work)?) } else { None };
+        if send(finish_body(work, &name, &finish, page)) {
             ledger.mark_finish_notified(work)?;
         }
     }
@@ -1257,15 +1259,10 @@ fn limit_waits_body(waiting: &Waiting) -> NoticeBody {
 }
 
 /// Reports what is done, and asks for nothing.
-fn finish_body(work: i64, name: &str, finish: &Finish) -> NoticeBody {
+fn finish_body(work: i64, name: &str, finish: &Finish, page: Option<String>) -> NoticeBody {
     let pulls = if finish.count == 1 { "PR ".to_string() } else { format!("PR {} 件", finish.count) };
-    let end = match finish.done {
-        Some(Step::Pull) => "範囲の終わり（PR の作成）まで進みました",
-        Some(Step::Merge) => "範囲の終わり（マージ）まで進みました",
-        Some(Step::Dev) => "範囲の終わり（dev の確認）まで進みました",
-        Some(Step::Qa) => "範囲の終わり（QA の確認）まで進みました",
-        None => "それぞれの範囲の終わりまで進みました",
-    };
+    let stop =
+        finish.stopped_at.map_or("それぞれの範囲".to_string(), |step| format!("{}まで", step.short_name()));
     let left: Vec<&str> = finish
         .left
         .iter()
@@ -1277,19 +1274,28 @@ fn finish_body(work: i64, name: &str, finish: &Finish) -> NoticeBody {
         })
         .collect();
     let unseen: Vec<&str> = finish.unseen.iter().map(|step| if *step == Step::Qa { "QA" } else { "dev" }).collect();
-    let mut body = match (left.is_empty(), unseen.is_empty()) {
-        (true, true) => format!("{pulls}は、すべて終わりました"),
-        (_, true) => format!("{pulls}は、{end}"),
-        // The step is over, but its check did not take place.
-        (_, false) => {
-            format!("{pulls}は、範囲の終わりまで進みました。環境では確かめていない段階: {}", unseen.join("、"))
+    let is_stopped = finish.stopped > 0;
+    let mut body = match (is_stopped, unseen.is_empty()) {
+        (true, _) if finish.stopped < finish.count => {
+            format!("{pulls}のうち {} 件は、{stop}で止まっています", finish.stopped)
         }
+        (true, _) => format!("{pulls}は、{stop}で止まっています"),
+        (false, true) => format!("{pulls}は、すべて終わりました"),
+        (false, false) => format!("{pulls}は、範囲の終わりまで進みました"),
     };
+    // The step is over, but its check did not take place.
+    if !unseen.is_empty() {
+        body += &format!("。環境では確かめていない段階: {}", unseen.join("、"));
+    }
     if !left.is_empty() {
         body += &format!("。まだしていないこと: {}", left.join("、"));
     }
     NoticeBody {
-        title: format!("完了 {name}"), body, item_key: Some(format!("work:{work}")), ..NoticeBody::default()
+        title: if is_stopped { format!("{stop}で止まっている {name}") } else { format!("完了 {name}") },
+        body,
+        item_key: Some(format!("work:{work}")),
+        page,
+        ..NoticeBody::default()
     }
 }
 
@@ -2568,15 +2574,30 @@ mod tests {
         let sent = notices(&fixture, 3);
         assert_eq!(
             (sent[0].title.as_str(), sent[0].body.as_str()),
-            ("完了 Label", "PR は、範囲の終わり（マージ）まで進みました。まだしていないこと: dev の確認、QA の確認")
+            (
+                "マージまでで止まっている Label",
+                "PR は、マージまでで止まっています。まだしていないこと: dev の確認、QA の確認"
+            )
         );
+        assert_eq!(sent[0].page.as_deref(), Some("/"), "its row has the buttons");
         assert_eq!(notices(&fixture, 900_000), []);
         assert_eq!(fixture.list("/api/board").await["attention"], 0);
-        let all = Finish { count: 2, done: Some(Step::Qa), left: vec![], unseen: vec![] };
-        assert_eq!(finish_body(1, "Label", &all).body, "PR 2 件は、すべて終わりました");
-        let unseen = Finish { unseen: vec![Step::Qa], ..all };
+        let said = |finish: &Finish| {
+            let NoticeBody { title, body, .. } = finish_body(1, "Label", finish, None);
+            (title, body)
+        };
+        let of = |title: &str, body: &str| (title.to_string(), body.to_string());
+        let all = Finish { count: 2, stopped: 0, stopped_at: None, left: vec![], unseen: vec![] };
+        assert_eq!(said(&all), of("完了 Label", "PR 2 件は、すべて終わりました"));
+        let unseen = Finish { unseen: vec![Step::Qa], ..all.clone() };
         let text = "PR 2 件は、範囲の終わりまで進みました。環境では確かめていない段階: QA";
-        assert_eq!(finish_body(1, "Label", &unseen).body, text);
+        assert_eq!(said(&unseen), of("完了 Label", text));
+        let one =
+            Finish { stopped: 1, stopped_at: Some(Step::Dev), left: vec![Left::Qa], unseen: vec![Step::Dev], ..all };
+        let text = "PR 2 件のうち 1 件は、dev 確認までで止まっています。環境では確かめていない段階: dev。まだしていないこと: QA の確認";
+        assert_eq!(said(&one), of("dev 確認までで止まっている Label", text));
+        let differently = Finish { stopped: 2, stopped_at: None, unseen: vec![], ..one };
+        assert_eq!(said(&differently).0, "それぞれの範囲で止まっている Label");
     }
 
     #[tokio::test]

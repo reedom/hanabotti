@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { PullCard } from "./generated/PullCard";
 import type { StepResult } from "./generated/StepResult";
-import { canReturn, chosenRangeOf, endedAt, type GroupKind, groupsOf, heldByLimit, isAllowed, isDoubtful, isFound, limitOf, marksOf, nearest, notesOf, outsideOf, ownRangeOf, troublesOf } from "./pullRows";
+import { canReturn, chosenRangeOf, endedAt, furtherOf, type GroupKind, groupsOf, heldByLimit, isAllowed, isDoubtful, isFound, limitOf, marksOf, nearest, notesOf, outsideOf, ownRangeOf, troublesOf } from "./pullRows";
 
 const NOW = new Date(2026, 11, 26, 12, 0).getTime();
 const HOUR = 3_600_000;
@@ -23,6 +23,16 @@ test("groups put what goes on first and leave out empty ones", () => {
   ];
   expect(numbers(pulls)).toEqual({ going: [7, 6], today: [8, 5, 4], yesterday: [3], earlier: [2, 1] });
   expect(numbers([ended(1, NOW)])).toEqual({ today: [1] });
+});
+
+test("one that has stopped stays where it is, and can go as far as its steps", () => {
+  const merged = ended(1, NOW, { left: ["dev", "qa"] });
+  expect(numbers([merged])).toEqual({ today: [1] });
+  expect(furtherOf(merged)).toBe("qa");
+  expect(furtherOf({ ...merged, last: "dev" })).toBe("dev");
+  expect(furtherOf({ ...merged, last: "merge", left: [] })).toBeNull();
+  const made = pull(2, { reach: "pull", left: ["merge"] });
+  expect([furtherOf(made), furtherOf({ ...made, last: "pull" }), furtherOf({ ...made, reach: "qa" })]).toEqual(["qa", null, null]);
 });
 
 test("something broken goes on although it is at the end of its range", () => {

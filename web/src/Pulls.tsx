@@ -9,12 +9,12 @@ import type { WorkCard } from "./generated/WorkCard";
 import { Changes, DiffLink } from "./PullChanges";
 import { changesUrl, versionOf } from "./changes";
 import { useSteadyPlace } from "./keptPlace";
-import { ago, endOf, pullLabels, pullUrl, STEP_NAMES, STEPS } from "./labels";
+import { ago, endOf, isStopped, isWithin, pullLabels, pullUrl, STEP_NAMES, STEPS } from "./labels";
 import { Linked, LinksOf } from "./Linked";
 import { changedOn } from "./projects";
 import { clock, repoColor } from "./PullRow";
 import {
-  choicesOf, chosenRangeOf, endedAt, type GroupKind, groupsOf, heldByLimit, isDoubtful, isFound, isGoing, keyOf, limitOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf, wordsOf,
+  choicesOf, chosenRangeOf, endedAt, furtherOf, type GroupKind, groupsOf, heldByLimit, isDoubtful, isFound, isGoing, keyOf, limitOf, marksOf, nearest, notesOf, ownRangeOf, troublesOf, wordsOf,
 } from "./pullRows";
 import { RangeLimit } from "./RangeLimit";
 import { ownOptions, reachOptions, ReachOfLater, type ReachWish, Segments } from "./ReachPicker";
@@ -30,12 +30,12 @@ const SHORT_NAMES: Record<Step, string> = { pull: "PR", merge: "マージ", dev:
 const saidText = ({ reach, by }: { reach: Step; by: ReachBy }) => (by === "work" ? `全体と同じ、${STEP_NAMES[reach]}までにした` : `この PR だけ ${STEP_NAMES[reach]}まで自動で進めるようにした`);
 
 /** The focus goes to `home` when the button goes away. */
-function GoBack({ onPress, home }: { onPress: () => void; home: () => HTMLElement | null | undefined }) {
+function Passing({ onPress, home, children }: { onPress: () => void; home: () => HTMLElement | null | undefined; children: ReactNode }) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => () => {
     if (button.current !== null && document.activeElement === button.current) home()?.focus({ preventScroll: true });
   }, []);
-  return <button ref={button} type="button" className="plain" onClick={onPress}>元に戻す</button>;
+  return <button ref={button} type="button" className="plain" onClick={onPress}>{children}</button>;
 }
 
 /** How far the later pull requests of a build go, and a button that lets the going ones go as far. */
@@ -61,7 +61,7 @@ export function ReachOfBuild({ build, ranges, onError }: { build: WorkCard; rang
               {isSaid && (
                 <span className="same">
                   進行中の {said.from.size} 件を、{STEP_NAMES[said.reach]}までにした{" "}
-                  {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => box.current?.querySelector<HTMLElement>("[aria-pressed=true]")} />}
+                  {ranges.returning.length > 0 && <Passing onPress={ranges.goBack} home={() => box.current?.querySelector<HTMLElement>("[aria-pressed=true]")}>元に戻す</Passing>}
                 </span>
               )}
               {/* The places are kept, so that no row moves when these show. */}
@@ -124,7 +124,7 @@ function Track({ pull, questions, hasRange, isEnded, onPick }: { pull: PullCard;
   );
 }
 
-function Details({ pull, asked, isStuck, isEnded, now, all, ranges, onError, children }: { onError: OnReport; pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; /** What the page says about a change. */ children: ReactNode; all: Step | null; /** Null when nothing can be chosen here. */ ranges: Ranges | null }) {
+function Details({ pull, asked, isStuck, isEnded, now, all, ranges, onError }: { onError: OnReport; pull: PullCard; asked: Question | undefined; isStuck: boolean; isEnded: boolean; now: number; all: Step | null; /** Null when nothing can be chosen here. */ ranges: Ranges | null }) {
   const end = endOf(pull);
   const isOpen = pull.state === "open";
   const failed = isOpen ? pull.checks.filter(({ state }) => state === "failed") : [];
@@ -136,7 +136,7 @@ function Details({ pull, asked, isStuck, isEnded, now, all, ranges, onError, chi
   return (
     <div className="pull-details">
       {ranges && choices.length > 0 ? (
-        <PullRange name="自動で進む範囲" pull={pull} all={all} ranges={ranges}>{children}</PullRange>
+        <PullRange name="自動で進む範囲" pull={pull} all={all} ranges={ranges} />
       ) : !isEnded && isGoing(pull) && (choices.length > 0 || !limitOf(pull)) && <p>{rangeText(pull)}</p>}
       {!isEnded && <RangeLimit pull={pull} onError={onError} />}
       <dl>
@@ -201,10 +201,22 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges
   // A file that the user has not seen takes the range back.
   const said = ranges.said?.row === key && ranges.said.reach === pull.reach && (
     <span className="said">
-      {saidText(ranges.said)} {ranges.returning.length > 0 && <GoBack onPress={ranges.goBack} home={() => opener.current} />}
+      <span>{saidText(ranges.said)}</span>{" "}
+      {ranges.returning.length > 0 && <Passing onPress={ranges.goBack} home={() => opener.current}>元に戻す</Passing>}
     </span>
   );
   const troubles = troublesOf(pull);
+  const end = isEnded || !isStopped(pull) ? null : endOf(pull);
+  const further = isChangeable && end ? furtherOf(pull) : null;
+  const stop = end && !said && (
+    <span className="stopped-pull">
+      <b>{end.text}</b>{" "}
+      {further && <Passing onPress={() => pick(further)} home={() => opener.current}>{STEP_NAMES[further]}まで進める</Passing>}
+    </span>
+  );
+  const notes = (isEnded ? [pull.doing] : [end && limitOf(pull)?.why, ...notesOf(pull, clock)]).filter((note) => typeof note === "string" && note !== end?.text) as string[];
+  // Also while a wider range is on its way, so that no row moves.
+  const hasStepsLeft = !isEnded && pull.state === "merged" && !isWithin(pull.last, pull.done);
   return (
     <li data-key={key} data-part={`PR ${key}`} data-kind={kind} data-open={isOpen}>
       {/* The keys reach the button in it. */}
@@ -226,19 +238,19 @@ function Row({ pull, kind, questions, hasRepo, isOpen, isEnded, now, all, ranges
           <p className="pull-now">
             {said}
             {!said && !isEnded && all !== null && ownRangeOf(pull) && <b className="own-range">{ownRangeOf(pull)}</b>}
-            {!said && !isEnded && chosenRangeOf(pull, all) === null && <span>自動で進むのは {STEP_NAMES[pull.reach]}まで</span>}
+            {stop}
+            {!said && !stop && !isEnded && chosenRangeOf(pull, all) === null && <span>自動で進むのは {STEP_NAMES[pull.reach]}まで</span>}
             {asked && <Asking question={asked.id} />}
             {!asked && !isEnded && pull.state === "open" && pull.needs_user && <span className="mark waiting">あなたが確認中</span>}
             {troubles.length > 0 && <b data-tone="bad">{troubles.join("、")}</b>}
-            <span>{(isEnded ? [pull.doing] : notesOf(pull, clock)).map((note) => note.replace(/。$/, "")).join("。")}</span>
+            <span>{notes.map((note) => note.replace(/。$/, "")).join("。")}</span>
           </p>
         )}
+        {kind !== "going" && hasStepsLeft && <p className="pull-now">{said || stop || <span>{rangeText(pull)}</span>}</p>}
       </div>
       {isOpen && (
         <div id={id}>
-          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} all={all} ranges={isChangeable ? ranges : null} onError={onError}>
-            {kind !== "going" && said}
-          </Details>
+          <Details pull={pull} asked={asked} isStuck={own.some((question) => question.kind === "stuck")} isEnded={isEnded} now={now} all={all} ranges={isChangeable ? ranges : null} onError={onError} />
         </div>
       )}
     </li>

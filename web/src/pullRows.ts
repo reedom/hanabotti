@@ -2,7 +2,7 @@ import type { PullCard } from "./generated/PullCard";
 import type { Question } from "./generated/Question";
 import type { Step } from "./generated/Step";
 import type { StepResult } from "./generated/StepResult";
-import { endOf, isWithin, mergeNote, pullLabels, STEP_NAMES, STEPS } from "./labels";
+import { endOf, isStopped, isWithin, mergeNote, pullLabels, STEP_NAMES, STEPS } from "./labels";
 import { stopOf } from "./route";
 
 export const keyOf = ({ repo, number }: Pick<PullCard, "repo" | "number">) => `${repo}#${number}`;
@@ -138,6 +138,12 @@ export const ownRangeOf = (pull: PullCard) => (pull.reach_by === "work" ? null :
 export function chosenRangeOf(pull: PullCard, all: Step | null): Step | "same" | null {
   if (all === null || pull.reach_by !== "work") return pull.reach;
   return pull.reach === nearest(pull, all) ? "same" : null;
+}
+
+/** How far one that has stopped can go from here, or null when nothing lets it. */
+export function furtherOf(pull: PullCard): Step | null {
+  const furthest = nearest(pull, "qa");
+  return isStopped(pull) && !isWithin(furthest, pull.done) ? furthest : null;
 }
 
 /** Whether it has not gone further than where it was to stop before. */
