@@ -4,7 +4,7 @@ import type { Question } from "./generated/Question";
 import type { Task } from "./generated/Task";
 import type { Thread } from "./generated/Thread";
 import type { WorkCard } from "./generated/WorkCard";
-import { keepPlaces, rowOf } from "./rows";
+import { keepPlaces, rangeOf, rowOf } from "./rows";
 
 const task = (id: number, state: Task["state"], changes: Partial<Task> = {}) => ({ id, title: `作業 ${id}`, state, tickets: [], pulls: [], updated_at: id, ...changes }) as Task;
 const thread = (id: number, turn: Thread["turn"]) => ({ id, title: `やり取り ${id}`, turn }) as Thread;
@@ -87,6 +87,15 @@ test("件数には、実装の分も含める", () => {
   const works = [card(1, { kind: "project" }, { tasks: [task(1, "running")], threads: [thread(1, "me")] }), card(2, { kind: "build", project: 1 }, { tasks: [task(2, "running"), task(3, "stopped"), task(4, "done")], pulls: [pull(1, true)] })];
   const { phase, replies, waiting, failing, running, stopped } = rowOf(works[0] as WorkCard, works, [question(1, 1), question(2, 2)], []);
   expect([phase, replies, waiting, failing, running, stopped]).toEqual(["仕様検討", 1, 2, 1, 2, 1]);
+});
+
+test("範囲は、新しく始まる実装の範囲と違うときだけ目立たせる", () => {
+  const of = (reach: string | null, first: "qa" | "dev" | null) => rangeOf(card(1, { kind: "project", range: reach && { reach, has_started: false } }, {}), first);
+  expect(of("qa", "qa")).toEqual({ text: "QA まで", isOwn: false });
+  expect(of("qa", "dev")).toEqual({ text: "QA まで", isOwn: true });
+  expect(of("pull", "qa")).toEqual({ text: "PR 作成まで", isOwn: true });
+  expect(of("pull", null)?.isOwn).toBe(false);
+  expect(of(null, "qa")).toBeNull();
 });
 
 test("案件と実装が同じ依頼を出していれば、1 件と数える", () => {

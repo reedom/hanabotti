@@ -190,6 +190,7 @@ export function App() {
           unreadOf={unreadOf}
           unseen={body?.unseen ?? []}
           countOf={(work) => talks(work).count}
+          first={body?.first_reach ?? null}
           onError={setReport}
         />
         <ClosedList closed={closed} now={now} />

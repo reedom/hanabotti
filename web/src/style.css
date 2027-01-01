@@ -3744,7 +3744,7 @@ figcaption {
 .row,
 .rows-head {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 58px 176px 50px 42px 18px;
+  grid-template-columns: 22px minmax(0, 1fr) 140px 176px 50px 42px 18px;
   align-items: center;
   gap: 0 10px;
   padding-inline: 12px;
@@ -3826,9 +3826,17 @@ figcaption {
 }
 
 .phase {
+  display: flex;
+  gap: 6px;
   color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
+}
+
+/* So that the ranges stand below each other. */
+.phase > :first-child {
+  flex: none;
+  min-width: 58px;
 }
 
 /* The marks stand below each other, and so do the last digits. */

@@ -11,11 +11,12 @@ import type { WorkCard } from "./generated/WorkCard";
 import { isFinished, isSingle } from "./labels";
 import { LinksOf, useTerminalName } from "./Linked";
 import { useIsAsking } from "./Markable";
+import type { Step } from "./generated/Step";
 import type { TalkCount } from "./generated/TalkCount";
 import { hasPage } from "./projects";
 import { PullRow } from "./PullRow";
 import { ReachOfAll } from "./ReachPicker";
-import { keepPlaces, type Places, type Row, rowOf } from "./rows";
+import { keepPlaces, type Places, rangeOf, type Row, rowOf } from "./rows";
 import { TaskMark } from "./TicketList";
 
 const SHOWN_TASKS = 5;
@@ -99,8 +100,10 @@ function OwnPulls({ work, workspace, questions, onError }: { work: WorkCard; wor
   );
 }
 
-function WorkRow({ row, isOpen, onToggle, onError, children }: { row: Row; isOpen: boolean; onToggle: (row: HTMLElement) => void; onError: OnReport; children: ReactNode }) {
+function WorkRow({ row, first, isOpen, onToggle, onError, children }: { row: Row; first: Step | null; isOpen: boolean; onToggle: (row: HTMLElement) => void; onError: OnReport; children: ReactNode }) {
   const { work, now } = row;
+  // Finished work goes nowhere.
+  const range = row.phase === "" ? null : rangeOf(work, first);
   const press = (event: MouseEvent<HTMLElement>) => {
     // Links and the button for the agent do something of their own.
     if (!(event.target as Element).closest("a, .rex")) onToggle(event.currentTarget);
@@ -110,7 +113,10 @@ function WorkRow({ row, isOpen, onToggle, onError, children }: { row: Row; isOpe
       <div className="row" onClick={press}>
         <AgentFace work={work} />
         <h3 title={work.name}>{hasPage(work) ? <a href={`/projects/${work.id}`}>{work.name}</a> : work.name}</h3>
-        <span className="phase">{row.phase}</span>
+        <span className="phase">
+          <span>{row.phase}</span>{" "}
+          {range && <span className={range.isOwn ? "own-range" : undefined} title="自動で進む範囲"><span className="hidden">自動で進む範囲: </span>{range.text}</span>}
+        </span>
         <span className="need">
           {row.replies > 0 && <b data-tone="wait">返信 {row.replies}</b>}
           {row.waiting > 0 && <b data-tone="wait">回答待ち {row.waiting}</b>}
@@ -157,6 +163,7 @@ export function WorkList({
   unreadOf,
   unseen,
   countOf,
+  first,
   onError,
 }: {
   /** Without the concierge. */
@@ -167,6 +174,8 @@ export function WorkList({
   unseen: Unseen[];
   /** How many talks a project has, along with its build. */
   countOf: (work: WorkCard) => TalkCount;
+  /** How far new works go. Null until the board is there. */
+  first: Step | null;
   onError: OnReport;
 }) {
   const [opened, setOpened] = useState<number | null>(null);
@@ -219,7 +228,7 @@ export function WorkList({
         const { told, posted } = countOf(work);
         return (
           <LinksOf key={id} work={id}>
-            <WorkRow row={row} isOpen={opened === id} onToggle={(element) => toggle(id, element)} onError={onError}>
+            <WorkRow row={row} first={first} isOpen={opened === id} onToggle={(element) => toggle(id, element)} onError={onError}>
               {hasPage(work) ? <Tasks row={row} /> : <OwnPulls work={work} workspace={workspace} questions={questions} onError={onError} />}
               {unread && <a href={`/lessons#work-${id}`}>{unread}</a>}
               {told > 0 && <a href={`/projects/${id}${hasPage(work) ? "?page=talks" : ""}`}>エージェントに届いた連絡 {told}</a>}
