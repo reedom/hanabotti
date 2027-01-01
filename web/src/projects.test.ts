@@ -6,7 +6,7 @@ import type { Thread } from "./generated/Thread";
 import type { Ticket } from "./generated/Ticket";
 import type { Told } from "./generated/Told";
 import type { WorkCard } from "./generated/WorkCard";
-import { byState, changedOn, dueLabel, dueOf, inTurnOrder, parentOf, projectId, readState, senderOf, splitTitle, tasksWithoutTicket, ticketGroups } from "./projects";
+import { byState, changedOn, dueLabel, dueOf, unheardOf, inTurnOrder, parentOf, projectId, readState, senderOf, splitTitle, tasksWithoutTicket, ticketGroups } from "./projects";
 
 const NOW = new Date(2026, 11, 23, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -23,6 +23,7 @@ const thread = (id: number, turn: Thread["turn"], due: string | null): Thread =>
   link: "https://acme.slack.com/x",
   updated_at: id,
   waiting_since: null,
+  heard_by: "hanabotti",
 });
 
 describe("byState", () => {
@@ -47,6 +48,14 @@ test.each([
   ["2027-01-05", { text: "期限 1/5", tone: "quiet" }],
 ])("期限 %s", (due, label) => {
   expect(dueLabel(due, NOW)).toEqual(label);
+});
+
+test("hanabotti が読まない所の返事を待つ間は、そのことを書く", () => {
+  const waiting = thread(1, "them", "2027-01-05");
+  expect(unheardOf(waiting)).toBeNull();
+  expect(unheardOf({ ...waiting, heard_by: "agent" })).toBe("返事が来ても hanabotti には分からない。平日に 1 回、エージェントが見に行く");
+  expect(unheardOf({ ...waiting, heard_by: "nobody" })).toBe("返事が来ても hanabotti には分からない");
+  expect(unheardOf({ ...waiting, turn: "done", heard_by: "nobody" })).toBeNull();
 });
 
 test("相手の番では、日付は見直す日で、目立たせない", () => {
