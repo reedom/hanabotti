@@ -38,4 +38,8 @@ is_direct: boolean, ticket: NewTicket | null,
 /**
  * Why the user has to approve it. None when it went out without that, or came before this was kept.
  */
-reason: string | null, };
+reason: string | null, 
+/**
+ * Whether the work waits for an answer. Drafts from before this was kept do.
+ */
+expects_reply: boolean, };

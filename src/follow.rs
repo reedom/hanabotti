@@ -185,6 +185,14 @@ pub(crate) fn follow_sent(
     let since = ts.map_or(approved_at, sent_at);
     projects::watch(connection, question.work, &spot, since)?;
     let Some(thread_ts) = &spot.thread_ts else { return Ok(()) };
+    if !draft.expects_reply {
+        // While the others have the turn, an earlier question still waits for its answer.
+        connection.execute(
+            "UPDATE threads SET turn = ?4, updated_at = ?5 WHERE work = ?1 AND channel = ?2 AND thread_ts = ?3 AND turn = ?6",
+            params![question.work, spot.channel, thread_ts, Turn::Done, now, Turn::Me],
+        )?;
+        return Ok(());
+    }
     let about = draft.parent.as_ref().map_or(&draft.text, |parent| &parent.text);
     let title: String = about.trim().lines().next().unwrap_or_default().chars().take(TITLE_LENGTH).collect();
     let look_again = look_again::usual_day(connection, now)?;
@@ -426,6 +434,10 @@ mod tests {
         }
 
         fn draft(&self, index: usize, spot: &Spot) -> i64 {
+            self.draft_that(index, spot, true)
+        }
+
+        fn draft_that(&self, index: usize, spot: &Spot, expects_reply: bool) -> i64 {
             let draft = Draft {
                 service: Service::Slack,
                 channel: spot.channel.clone(),
@@ -438,6 +450,7 @@ mod tests {
                 is_direct: spot.is_direct,
                 ticket: None,
                 reason: None,
+                expects_reply,
             };
             let question = NewQuestion {
                 kind: QuestionKind::Send,
@@ -575,6 +588,25 @@ mod tests {
         let days: Vec<_> = ledger.board().unwrap().remove(0).about.threads.into_iter().map(|one| one.due).collect();
         assert!(days[0].as_deref().is_some_and(|day| day < "2999"), "{days:?}");
         assert_eq!(days[1].as_deref(), Some("2999-01-29"));
+    }
+
+    #[tokio::test]
+    async fn sent_news_waits_for_nobody_but_an_answer_still_arrives() {
+        let scene = scene(&[spot("C1", None, false)]);
+        let places = [("90.0", Turn::Me), ("91.0", Turn::Them)].map(|(ts, turn)| (spot("C9", Some(ts), false), turn));
+        for (thread, turn) in &places {
+            let (title, due) = ("The limit".into(), Some("2999-01-29".into()));
+            let talk = projects::Talk { title, turn: *turn, next: String::new(), due };
+            scene.ledger.lock().unwrap().set_thread(scene.works[0].0, thread, &talk, 80_000, 2).unwrap();
+            scene.arrive(scene.draft_that(0, thread, false), "101.0");
+        }
+        scene.arrive(scene.draft_that(0, &spot("C8", None, false), false), "101.0");
+        let threads = scene.ledger.lock().unwrap().board().unwrap().remove(0).about.threads;
+        let turns: Vec<_> = threads.iter().map(|one| (one.turn, one.waiting_since.is_some())).collect();
+        assert_eq!(turns, [(Turn::Done, false), (Turn::Them, true)], "the news itself is no conversation");
+        scene.ledger.lock().unwrap().read_inbox(scene.works[0].1, NOW).unwrap();
+        scene.receive(&message("C8", "102.0", Some("101.0"), "U2")).await;
+        assert!(matches!(&scene.inbox(0)[..], [(DeliveryKind::Reply, _)]));
     }
 
     #[tokio::test]

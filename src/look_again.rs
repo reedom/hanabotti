@@ -79,15 +79,25 @@ pub(crate) fn tell(connection: &Connection, now: i64) -> Result<()> {
 /// The agents give a day to the conversations from before once.
 pub(crate) fn migrate(connection: &Connection) -> Result<()> {
     connection.execute_batch(CHANGES)?;
+    ask_for_days(connection, "look-again-begin")
+}
+
+/// Not every agent was able to do so when it was asked first.
+pub(crate) fn ask_again(connection: &Connection) -> Result<()> {
+    ask_for_days(connection, "look-again-begin-2")
+}
+
+fn ask_for_days(connection: &Connection, source: &str) -> Result<()> {
     let now: i64 = connection.query_row("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)", [], |row| row.get(0))?;
     let today = waits::day(connection, Some(now))?;
     for (work, threads) in grouped(connection, "due IS NULL AND ?2 IS NOT NULL", &today)? {
         let reason = format!(
-            "相手の返事を待つやり取りには、見直す日を書くようになった。やり取り {threads} の返事が来ていないかを確かめ、\
-             まだ待つなら thread set で due に見直す日を書く。相手が期限を書いていればその日、無ければ 3 営業日後を目安にし、\
-             相手の休みの時期なら延ばす"
+            "相手の返事を待つやり取りには、見直す日を書くようになった。やり取り {threads}（リンクは status の、自分の仕事の \
+             threads にある）の返事が来ていないかを確かめ、まだ待つなら thread set で due に見直す日を書く。相手が期限を書いて\
+             いればその日、無ければ 3 営業日後を目安にし、相手の休みの時期なら延ばす。返事を待つ必要が無ければ、turn を done に\
+             する。thread set はどの仕事でも使える。書き方は rules にある"
         );
-        build::nudge(connection, work, &format!("look-again-begin:{work}"), &reason, now)?;
+        build::nudge(connection, work, &format!("{source}:{work}"), &reason, now)?;
     }
     Ok(())
 }
@@ -170,6 +180,34 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_work_can_do_what_the_news_says() {
+        let (_directory, mut ledger, ..) = building();
+        let single = ledger.add_work("Filter", 1).unwrap();
+        let concierge = ledger.start_concierge(1).unwrap();
+        for work in [1, 2, single, concierge] {
+            let spot = Spot {
+                channel: format!("C{work}"),
+                thread_ts: Some("1.1".into()),
+                place: "sales".into(),
+                link: "https://example.com/1".into(),
+                is_direct: false,
+            };
+            let mut set = |turn, due: Option<&str>, now| {
+                let talk = Talk { title: "Price".into(), turn, next: String::new(), due: due.map(Into::into) };
+                ledger.set_thread(work, &spot, &talk, now, now).unwrap();
+                ledger.wake_due(now + 3 * DAY).unwrap();
+                let about = ledger.board().unwrap().into_iter().find(|card| card.id == work).unwrap().about;
+                let [thread] = &about.threads[..] else { panic!("{:?}", about.threads) };
+                let sql = "SELECT count(*) FROM deliveries WHERE work = ?1 AND source_id LIKE 'look-again:%'";
+                let told: i64 = ledger.connection.query_row(sql, [work], |row| row.get(0)).unwrap();
+                (thread.turn, thread.waiting_since.is_some(), told)
+            };
+            assert_eq!(set(Turn::Them, Some("2027-01-11"), friday()), (Turn::Them, true, 1));
+            assert_eq!(set(Turn::Done, None, friday() + 3 * DAY), (Turn::Done, false, 1));
+        }
+    }
+
+    #[test]
     fn night_is_no_time_to_look_again() {
         let (_directory, ledger, ..) = building();
         let is_time = |hour: &str| super::is_time(&ledger.connection, at(&format!("2027-01-08 {hour}"))).unwrap();
@@ -230,6 +268,6 @@ mod tests {
         migrate(&ledger.connection).unwrap();
         let read = ledger.read_inbox(session, friday()).unwrap();
         let asked: Vec<_> = read.iter().filter(|one| one.detail.contains("見直す日を書く")).collect();
-        assert!(matches!(&asked[..], [one] if one.detail.contains("やり取り 1 の")), "{asked:?}");
+        assert!(matches!(&asked[..], [one] if one.detail.contains("やり取り 1（")), "{asked:?}");
     }
 }

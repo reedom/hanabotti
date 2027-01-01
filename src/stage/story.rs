@@ -1024,6 +1024,7 @@ fn draft(play: &mut Play, now: i64) -> Result<()> {
         is_direct: false,
         ticket: None,
         reason: Some("Slack への投稿".into()),
+        expects_reply: true,
     };
     let title = "請求の担当に、この文面で聞いてよいですか";
     let question = NewQuestion {
