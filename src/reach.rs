@@ -201,6 +201,7 @@ fn shorten(connection: &Connection, work: i64, pull: &PullKey, joined: &[i64], n
     if by == ReachBy::User {
         return Ok(());
     }
+    range::note_joined(connection, work, pull, joined)?;
     let reach = within(&progress, wish);
     let by = if from == ReachBy::Task { from } else { by };
     if reach >= progress.reach {

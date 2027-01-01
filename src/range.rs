@@ -170,6 +170,20 @@ pub(crate) fn note_new(connection: &Connection, work: i64, pull: &PullKey, reach
     keep_narrowing(connection, owner, &narrowing)
 }
 
+/// Tasks that join a pull request make it stop where the user said, also after they have left it again and the user has
+/// the rest back.
+pub(crate) fn note_joined(connection: &Connection, work: i64, pull: &PullKey, joined: &[i64]) -> Result<()> {
+    let Some((owner, mut narrowing)) = narrowing_of(connection, work)? else { return Ok(()) };
+    let Some(noted) = narrowing.pulls.iter_mut().find(|one| one.of == *pull) else { return Ok(()) };
+    for task in joined {
+        let sql = "SELECT reach FROM tasks WHERE id = ?1";
+        let own: Option<Step> = connection.query_row(sql, [task], |row| row.get(0))?;
+        let before = narrowing.tasks.iter().find(|one| one.of == *task && Some(one.to) == own).map(|one| one.from);
+        noted.from = before.or(own).map_or(noted.from, |end| noted.from.min(end));
+    }
+    keep_narrowing(connection, owner, &narrowing)
+}
+
 /// The user has chosen for this one since, even if that is where it stopped already.
 pub(crate) fn forget_pull(connection: &Connection, work: i64, pull: &PullKey) -> Result<()> {
     let Some((owner, mut narrowing)) = narrowing_of(connection, work)? else { return Ok(()) };
@@ -211,15 +225,6 @@ fn unmerged_pulls(connection: &Connection, whole: &Whole) -> Result<Vec<(PullKey
     Ok(pulls.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The nearest end that the user chose for a task in it.
-fn end_of_tasks(connection: &Connection, pull: &PullKey) -> Result<Option<Step>> {
-    let sql = "SELECT reach FROM tasks JOIN task_pulls ON task = tasks.id
-               WHERE repo = ?1 AND number = ?2 AND reach IS NOT NULL";
-    let mut statement = connection.prepare_cached(sql)?;
-    let ends = statement.query_map(params![pull.repo, pull.number], |row| row.get(0))?;
-    Ok(ends.collect::<rusqlite::Result<Vec<Step>>>()?.into_iter().min())
-}
-
 /// As far as the steps of the pull request allow.
 fn bring(connection: &Connection, pull: &PullKey, wish: Step, by: ReachBy, now: i64) -> Result<Result<(), Refused>> {
     let progress = progress(connection, pull)?.with_context(|| format!("{pull} is not registered"))?;
@@ -257,7 +262,6 @@ impl Ledger {
             return Ok(Err(Refused::Invalid("範囲を選べる仕事ではありません")));
         };
         let narrowing = whole.narrowing.take();
-        let is_taken_back = reach.is_none();
         let wishes: Vec<(PullKey, Step, ReachBy)> = match (reach, narrowing) {
             (Some(reach), _) => {
                 set_whole(&transaction, &whole, reach)?;
@@ -278,11 +282,7 @@ impl Ledger {
             }
             (None, None) => return Ok(Err(Refused::Invalid("範囲は、もう別に選ばれています"))),
         };
-        for (pull, mut wish, by) in wishes {
-            // A task may have joined it while it stopped earlier.
-            if is_taken_back && by != ReachBy::User {
-                wish = end_of_tasks(&transaction, &pull)?.map_or(wish, |end| wish.min(end));
-            }
+        for (pull, wish, by) in wishes {
             if let Err(refused) = bring(&transaction, &pull, wish, by, now)? {
                 return Ok(Err(refused));
             }
@@ -559,6 +559,8 @@ mod tests {
         ledger.narrow(PROJECT, Step::Pull, "stop", 3).unwrap();
         ledger.set_pull_tasks(builder, &pull(1), &[ends], 4).unwrap();
         ledger.set_pull_tasks(builder, &pull(2), &[narrowed], 4).unwrap();
+        // One that has left does not let it go further either.
+        ledger.set_pull_tasks(builder, &pull(1), &[], 4).unwrap();
         ledger.set_range(PROJECT, None, 5).unwrap().unwrap();
         assert_eq!(reaches(&ledger), [Step::Pull, Step::Merge, Step::Dev]);
     }
