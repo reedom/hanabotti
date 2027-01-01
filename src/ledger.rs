@@ -436,7 +436,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 60;
+const SCHEMA_VERSION: i64 = 61;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -632,6 +632,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found < 60 {
         transaction.execute_batch(production::CHANGES)?;
+    }
+    if found < 61 {
+        production::migrate(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1529,7 +1532,8 @@ pub(crate) mod tests {
         drop(old);
         Ledger::open(&path).unwrap();
         let mut ledger = Ledger::open(&path).unwrap();
-        let inbox = ledger.read_inbox(1, 5).unwrap();
+        let mut inbox = ledger.read_inbox(1, 5).unwrap();
+        inbox.retain(|one| one.pull.is_some());
         assert_eq!(inbox.iter().map(|one| one.detail.as_str()).collect::<Vec<_>>(), ["new"]);
         assert_eq!(inbox[0].pull, Some(pull(1)));
     }
@@ -1741,7 +1745,7 @@ pub(crate) mod tests {
         drop(old);
         Ledger::open(&path).unwrap();
         let mut ledger = Ledger::open(&path).unwrap();
-        let sql = "SELECT group_concat(source_id) FROM deliveries WHERE handled_at IS NULL";
+        let sql = "SELECT group_concat(source_id) FROM deliveries WHERE handled_at IS NULL AND kind = '\"answered\"'";
         let unhandled: String = ledger.connection.query_row(sql, [], |row| row.get(0)).unwrap();
         assert_eq!(unhandled, "unread", "nobody finishes the old ones again");
         assert!(ledger.is_unfinished(1).unwrap());
@@ -1840,6 +1844,9 @@ pub(crate) mod tests {
         // What the old version did not read must never look like a reason to merge.
         let status = ledger.open_pulls().unwrap().remove(0).1.unwrap();
         assert!(!status.is_own && !status.is_default_base && status.merge_state.is_empty() && status.paths.is_none());
-        assert_eq!(ledger.read_inbox(1, 5).unwrap().len(), 1);
+        assert_eq!(
+            ledger.read_inbox(1, 5).unwrap().iter().filter(|one| one.detail != production::WRITE_DOWN).count(),
+            1
+        );
     }
 }

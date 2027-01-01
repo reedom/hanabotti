@@ -1583,7 +1583,7 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
         Change::AddItem => {
             let mut new: NewItem = read_input()?;
             let states = find_pulls(new.pull.iter_mut().chain(named_in(&mut new.needs))).await?;
-            let item = ledger.add_item(records, new, now)?;
+            let item = ledger.add_item(work, new, now)?;
             note_states(ledger, &states, now)?;
             return Ok(json!({ "item": item }));
         }
@@ -1591,12 +1591,12 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
             let mut wanted: ItemChange = read_input()?;
             let needs = wanted.needs.iter_mut().flat_map(|needs| named_in(needs));
             let states = find_pulls(wanted.pull.iter_mut().flatten().chain(needs)).await?;
-            ledger.change_item(records, item, wanted, now)?;
+            ledger.change_item(work, item, wanted, now)?;
             note_states(ledger, &states, now)?;
         }
         Change::MoveItem { item, state } => {
             let wanted = ItemChange { state: Some(state), ..ItemChange::default() };
-            ledger.change_item(records, item, wanted, now)?;
+            ledger.change_item(work, item, wanted, now)?;
         }
         Change::AddRelease => {
             let ReleaseInput { name, date, link, user_request } = read_input()?;

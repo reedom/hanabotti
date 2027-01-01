@@ -8,8 +8,11 @@ use reqwest::Url;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::build;
 use crate::github::PullSource;
 use crate::ledger::{Ledger, PullKey, PullState};
+use crate::pause;
+use crate::projects::{self, WorkKind};
 use crate::questions::{Refused, from_word, word};
 use crate::waits;
 
@@ -50,6 +53,20 @@ DROP TABLE production_pulls;
 DROP TABLE production_items;
 DROP TABLE releases;
 ";
+
+/// `agent` is the work whose agent added the item, which may be the build of its project. `is_told` says that this agent
+/// knows that it can be done. `notified_for` is the date about which the user has heard.
+pub(crate) const NEWS_CHANGES: &str = "
+ALTER TABLE production_items ADD COLUMN agent INTEGER REFERENCES works (id);
+ALTER TABLE production_items ADD COLUMN is_told INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE releases ADD COLUMN notified_for TEXT;
+UPDATE production_items SET agent = work;
+";
+
+/// How long before a release the user hears about what is left.
+const NOTICE_DAYS: i64 = 3;
+/// Nobody wants to hear about it at midnight.
+const NOTICE_HOUR: i64 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -505,8 +522,9 @@ impl Ledger {
         Ok(id)
     }
 
-    /// `work` is the one with the records, so the project of a build.
-    pub fn add_item(&mut self, work: i64, new: NewItem, now: i64) -> Result<i64> {
+    /// The item of a build belongs to its project.
+    pub fn add_item(&mut self, agent: i64, new: NewItem, now: i64) -> Result<i64> {
+        let work = self.records_of(agent)?;
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let release = match new.release {
             Some(release) => release,
@@ -532,11 +550,14 @@ impl Ledger {
         check(&transaction, &item)?;
         let id = save(&transaction, &item, now)?;
         refuse_circle(&transaction)?;
+        transaction.execute("UPDATE production_items SET agent = ?2 WHERE id = ?1", [id, agent])?;
+        note_known(&transaction, id, agent, now)?;
         transaction.commit()?;
         Ok(id)
     }
 
-    pub fn change_item(&mut self, work: i64, item: i64, wanted: ItemChange, now: i64) -> Result<()> {
+    pub fn change_item(&mut self, agent: i64, item: i64, wanted: ItemChange, now: i64) -> Result<()> {
+        let work = self.records_of(agent)?;
         let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut found = rows(&transaction)?
             .into_iter()
@@ -546,6 +567,7 @@ impl Ledger {
         check(&transaction, &found)?;
         save(&transaction, &found, now)?;
         refuse_circle(&transaction)?;
+        note_known(&transaction, item, agent, now)?;
         transaction.commit()?;
         Ok(())
     }
@@ -580,6 +602,36 @@ impl Ledger {
         })
     }
 
+    /// The releases that are near while something is left, with the days and the count. The user hears once about a date.
+    pub(crate) fn near_releases(&self, now: i64) -> Result<Vec<(Release, i64, usize)>> {
+        let sql =
+            "SELECT id, CAST(julianday(date) - julianday(date(?1 / 1000, 'unixepoch', 'localtime')) AS INTEGER) AS days
+                   FROM releases WHERE notified_for IS NOT date AND days BETWEEN 0 AND ?2
+                   AND CAST(strftime('%H', ?1 / 1000, 'unixepoch', 'localtime') AS INTEGER) >= ?3";
+        let mut statement = self.connection.prepare_cached(sql)?;
+        let near: HashMap<i64, i64> = statement
+            .query_map([now, NOTICE_DAYS, NOTICE_HOUR], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        if near.is_empty() {
+            return Ok(vec![]);
+        }
+        let Production { releases, items } = self.production(now)?;
+        let left = |release: i64| {
+            items.iter().filter(|item| item.release == Some(release) && item.state == ItemState::Open).count()
+        };
+        let found = releases.into_iter().filter_map(|release| {
+            let (days, count) = (*near.get(&release.id)?, left(release.id));
+            (count > 0).then_some((release, days, count))
+        });
+        Ok(found.collect())
+    }
+
+    pub(crate) fn mark_release_notified(&self, release: &Release) -> Result<()> {
+        let sql = "UPDATE releases SET notified_for = ?2 WHERE id = ?1";
+        self.connection.execute(sql, params![release.id, release.date])?;
+        Ok(())
+    }
+
     /// Those whose merge would change something.
     fn awaited_pulls(&self) -> Result<Vec<PullKey>> {
         let states = pull_states(&self.connection)?;
@@ -607,6 +659,108 @@ impl Ledger {
     }
 }
 
+/// Whether its agent may begin. The page shows earlier that nothing keeps an item of the release day, but an agent that
+/// hears so would do it at once.
+fn is_due(item: &ProductionItem, releases: &[Release], today: &str) -> bool {
+    let date = releases.iter().find(|one| Some(one.id) == item.release).map(|one| one.date.as_str());
+    item.is_ready && item.who == Who::Agent && (item.time == Time::Before || date.is_none_or(|date| date <= today))
+}
+
+/// An agent that wrote the item itself knows whether it can be done.
+fn note_known(connection: &Connection, item: i64, agent: i64, now: i64) -> Result<()> {
+    let today = waits::day(connection, Some(now))?;
+    let Production { releases, items } = production(connection, &today)?;
+    let is_known = items.iter().any(|one| one.id == item && is_due(one, &releases, &today));
+    let sql = "UPDATE production_items SET is_told = ?3 WHERE id = ?1 AND agent = ?2";
+    connection.execute(sql, params![item, agent, is_known])?;
+    Ok(())
+}
+
+/// The agent that added the item, that of its project, or the concierge. None while nobody could hear it.
+/// An agent whose tab has closed counts, because news starts it again.
+fn receiver(connection: &Connection, agent: i64, work: i64) -> Result<Option<i64>> {
+    for one in [agent, work] {
+        let sql = "SELECT EXISTS (SELECT 1 FROM works JOIN sessions ON sessions.work = works.id
+                   WHERE works.id = ?1 AND removed_at IS NULL AND closed_at IS NULL)";
+        if connection.query_row(sql, [one], |row| row.get(0))? {
+            return Ok(Some(one));
+        }
+    }
+    projects::concierge(connection)
+}
+
+/// Tells the agents what they can do now, and which pull requests somebody closed. Nothing is noted while everything is
+/// stopped, so the news comes when it goes on.
+pub(crate) fn tell(connection: &Connection, now: i64) -> Result<()> {
+    if pause::is_stopped(connection) {
+        return Ok(());
+    }
+    let today = waits::day(connection, Some(now))?;
+    let Production { releases, items } = production(connection, &today)?;
+    let states = pull_states(connection)?;
+    for item in items.iter().filter(|item| item.state == ItemState::Open) {
+        let sql = "SELECT ifnull(agent, work), is_told FROM production_items WHERE id = ?1";
+        let (agent, is_told): (i64, bool) =
+            connection.query_row(sql, [item.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let name = format!("本番に出すまでの項目 {}「{}」", item.id, item.text);
+        let can_begin = is_due(item, &releases, &today);
+        let mut news = vec![];
+        if can_begin && !is_told {
+            news.push((format!("production-ready:{}:{now}", item.id), format!("{name}が、できるようになった"), BEGIN));
+        }
+        let awaited = item.needs.iter().filter_map(|need| match need {
+            Needed::Pull { pull, .. } => Some(pull),
+            _ => None,
+        });
+        for pull in item.pull.iter().chain(awaited).filter(|pull| pull.state == Some(PullState::Closed)) {
+            let pull = PullKey { repo: pull.repo.clone(), number: pull.number }.to_string();
+            let at = states.get(&pull).map_or(0, |(_, at)| *at);
+            let text = format!("{name}の PR {pull} は、マージされずに閉じられた");
+            news.push((format!("production-closed:{}:{pull}:{at}", item.id), text, DECIDE));
+        }
+        let receiver = if news.is_empty() { None } else { receiver(connection, agent, item.work)? };
+        for (source, text, todo) in &news {
+            let Some(receiver) = receiver else { continue };
+            let is_own = receiver == agent || receiver == item.work;
+            let todo = if is_own { todo } else { NOBODY };
+            build::nudge(connection, receiver, source, &format!("{text}。{todo}"), now)?;
+        }
+        let is_heard = can_begin && (is_told || receiver.is_some());
+        if is_heard != is_told {
+            connection.execute("UPDATE production_items SET is_told = ?2 WHERE id = ?1", params![item.id, is_heard])?;
+        }
+    }
+    Ok(())
+}
+
+const BEGIN: &str =
+    "進めて、済んだら production done で済んだことにする。本番での操作が要るものは、先に ask で確かめる";
+const DECIDE: &str = "代わりの PR があれば production set で直し、要らなくなったなら production drop で外す";
+const NOBODY: &str =
+    "受け持つエージェントがいない。題は前のエージェントが書いた資料として読み、だれがどうするかを ask でオーナーに聞く";
+
+pub(crate) const WRITE_DOWN: &str = "本番に出すまでにすることを、全部の仕事から 1 枚に集めるようになった。記録（実装があればその分も）と、\
+     開いている PR を見て、本番に出すまでに残っていることを production add で足す。だれがするか分からなければ unknown にする。\
+     「あとで理解すること」にある同じ話は、消さずに残す。書き方は rules の「本番に出すまでにすること」にある。\
+     残っていることが無ければ、何もしなくてよい";
+
+/// The agents that already work on something write down once what they know.
+pub(crate) fn migrate(connection: &Connection) -> Result<()> {
+    connection.execute_batch(NEWS_CHANGES)?;
+    let works: Vec<(i64, i64)> = connection
+        .prepare(
+            "SELECT id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM works
+             WHERE project IS NULL AND kind <> ?1 AND removed_at IS NULL AND closed_at IS NULL
+             AND EXISTS (SELECT 1 FROM sessions WHERE work = works.id AND ended_at IS NULL)",
+        )?
+        .query_map([WorkKind::Concierge], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (work, now) in works {
+        build::nudge(connection, work, &format!("production-begin:{work}"), WRITE_DOWN, now)?;
+    }
+    Ok(())
+}
+
 fn refuse_circle(connection: &Connection) -> Result<()> {
     if has_circle(&rows(connection)?) {
         bail!("nothing is saved, because the items would wait for each other in a circle");
@@ -632,8 +786,9 @@ pub(crate) async fn look_at_pulls<S: PullSource>(source: &S, ledger: &Mutex<Ledg
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::tests::building;
     use crate::ledger::PullStatus;
-    use crate::ledger::tests::{ledger, status};
+    use crate::ledger::tests::{ledger, pull, status};
     use crate::questions::Author;
 
     /// 2027-01-10 at noon, in every zone from -12 to +11.
@@ -804,6 +959,137 @@ mod tests {
         let new =
             r#"{"text": "x", "time": "before", "who": "unknown", "needs": [{"item": 1}, {"pull": "acme/app#1"}]}"#;
         assert_eq!(serde_json::from_str::<NewItem>(new).unwrap().release, None);
+    }
+
+    fn news(ledger: &mut Ledger, session: i64, now: i64) -> Vec<String> {
+        ledger.wake_due(now).unwrap();
+        let read = ledger.read_inbox(session, now).unwrap();
+        ledger.finish_news(session, now).unwrap();
+        read.into_iter().map(|one| one.detail).filter(|one| one.contains("本番に出すまでの項目")).collect()
+    }
+
+    fn for_agent(text: &str, needs: Vec<Need>) -> NewItem {
+        NewItem { who: Who::Agent, needs, ..new(text) }
+    }
+
+    fn done() -> ItemChange {
+        ItemChange { state: Some(ItemState::Done), ..ItemChange::default() }
+    }
+
+    #[test]
+    fn agent_that_added_an_item_hears_once_that_it_can_begin() {
+        let (_directory, mut ledger, project, builder) = building();
+        let first = ledger.add_item(1, new("First"), NOW).unwrap();
+        ledger.add_item(2, for_agent("Known", vec![]), NOW).unwrap();
+        let second = ledger.add_item(2, for_agent("Second", vec![Need::Item(first)]), NOW).unwrap();
+        assert!(news(&mut ledger, builder, NOW).is_empty(), "the agent wrote it itself a moment ago");
+        ledger.change_item_for_user(first, done(), NOW).unwrap().unwrap();
+        let heard = news(&mut ledger, builder, NOW + 1);
+        assert!(matches!(&heard[..], [one] if one.contains(&format!("項目 {second}「Second」"))), "{heard:?}");
+        assert!(news(&mut ledger, builder, NOW + 2).is_empty() && news(&mut ledger, project, NOW + 2).is_empty());
+        let open = ItemChange { state: Some(ItemState::Open), ..ItemChange::default() };
+        ledger.change_item_for_user(first, open, NOW + 3).unwrap().unwrap();
+        assert!(news(&mut ledger, builder, NOW + 3).is_empty());
+        ledger.change_item_for_user(first, done(), NOW + 4).unwrap().unwrap();
+        assert_eq!(news(&mut ledger, builder, NOW + 4).len(), 1, "it had to wait again in between");
+    }
+
+    #[test]
+    fn agent_hears_about_the_release_day_on_that_day() {
+        let (_directory, mut ledger, project, _) = building();
+        release(&mut ledger, "Winter", "2027-01-20").unwrap();
+        let first = ledger.add_item(1, new("First"), NOW).unwrap();
+        ledger.add_item(1, NewItem { time: Time::Day, ..for_agent("Help pages", vec![]) }, NOW).unwrap();
+        let waiting = NewItem { time: Time::Day, ..for_agent("Switch it on", vec![Need::Item(first)]) };
+        let waiting = ledger.add_item(1, waiting, NOW).unwrap();
+        ledger.change_item_for_user(first, done(), NOW).unwrap().unwrap();
+        assert!(item(&ledger, waiting, NOW).is_ready, "the page shows it earlier");
+        assert!(news(&mut ledger, project, NOW + 9 * DAY).is_empty());
+        assert_eq!(news(&mut ledger, project, NOW + 10 * DAY).len(), 2);
+        assert!(news(&mut ledger, project, NOW + 11 * DAY).is_empty());
+    }
+
+    #[test]
+    fn user_gives_an_item_to_the_agent() {
+        let (_directory, mut ledger, project, _) = building();
+        let id = ledger.add_item(1, new("Merge the API"), NOW).unwrap();
+        assert!(news(&mut ledger, project, NOW).is_empty());
+        let agent = ItemChange { who: Some(Who::Agent), ..ItemChange::default() };
+        ledger.change_item_for_user(id, agent, NOW).unwrap().unwrap();
+        assert_eq!(news(&mut ledger, project, NOW + 1).len(), 1);
+    }
+
+    #[test]
+    fn news_waits_while_everything_is_stopped() {
+        let (_directory, mut ledger, project, _) = building();
+        let first = ledger.add_item(1, new("First"), NOW).unwrap();
+        ledger.add_item(1, for_agent("Second", vec![Need::Item(first)]), NOW).unwrap();
+        ledger.stop_all(NOW).unwrap();
+        ledger.change_item_for_user(first, done(), NOW).unwrap().unwrap();
+        assert!(news(&mut ledger, project, NOW + 1).is_empty());
+        let round = ledger.stopped().unwrap().unwrap().round;
+        ledger.go_on(round, NOW + 2).unwrap().unwrap();
+        assert_eq!(news(&mut ledger, project, NOW + 3).len(), 1);
+    }
+
+    #[test]
+    fn closed_pull_request_is_told_once_and_to_the_concierge_when_the_work_has_ended() {
+        let (_directory, mut ledger, project, _) = building();
+        ledger.add_item(1, NewItem { pull: Some("acme/app#41".into()), ..new("Merge the API") }, NOW).unwrap();
+        let pull = pull(41);
+        ledger.note_pull_state(&pull, PullState::Closed, NOW).unwrap();
+        let heard = news(&mut ledger, project, NOW);
+        assert!(matches!(&heard[..], [one] if one.contains("閉じられた")), "{heard:?}");
+        ledger.note_pull_state(&pull, PullState::Closed, NOW + 1).unwrap();
+        assert!(news(&mut ledger, project, NOW + 1).is_empty(), "each look finds it closed");
+        ledger.note_pull_state(&pull, PullState::Open, NOW + 2).unwrap();
+        ledger.add_item(2, for_agent("Look at the numbers", vec![Need::Pull("acme/app#41".into())]), NOW + 2).unwrap();
+        ledger.close_work(1, NOW + 2).unwrap().unwrap();
+        ledger.note_pull_state(&pull, PullState::Closed, NOW + 3).unwrap();
+        ledger.wake_due(NOW + 3).unwrap();
+        let concierge = ledger.start_concierge(NOW + 4).unwrap();
+        let session = ledger.add_session(concierge, std::path::Path::new("/tmp"), NOW + 4).unwrap();
+        let heard = news(&mut ledger, session, NOW + 5);
+        assert_eq!(heard.iter().filter(|one| one.contains("受け持つエージェントがいない")).count(), 2, "{heard:?}");
+    }
+
+    #[test]
+    fn user_hears_once_about_each_date_of_a_release() {
+        let (_directory, mut ledger) = scene();
+        let winter = release(&mut ledger, "Winter", "2027-01-20").unwrap();
+        let id = add(&mut ledger, new("Merge the API"));
+        let near = |ledger: &Ledger, days: i64| -> Vec<(i64, usize)> {
+            let found = ledger.near_releases(NOW + days * DAY).unwrap();
+            found.iter().for_each(|(release, ..)| ledger.mark_release_notified(release).unwrap());
+            found.into_iter().map(|(_, days, count)| (days, count)).collect()
+        };
+        assert_eq!(near(&ledger, 6), []);
+        assert_eq!(near(&ledger, 7), [(3, 1)]);
+        assert_eq!(near(&ledger, 8), []);
+        ledger.change_release(winter, "Winter", "2027-01-25").unwrap().unwrap();
+        assert_eq!(near(&ledger, 8), []);
+        assert_eq!(near(&ledger, 13), [(2, 1)], "also when nobody could hear it on the day before");
+        ledger.change_release(winter, "Winter", "2027-01-26").unwrap().unwrap();
+        ledger.change_item(WORK, id, done(), NOW).unwrap();
+        assert_eq!(near(&ledger, 14), [], "nothing is left");
+    }
+
+    #[test]
+    fn running_works_write_down_once_what_is_left() {
+        let (_directory, mut ledger, project, builder) = building();
+        ledger.add_project("Ended", "Goal", &[], Author::User, 1).unwrap();
+        let sql = "ALTER TABLE production_items DROP COLUMN agent; ALTER TABLE production_items DROP COLUMN is_told;
+                   ALTER TABLE releases DROP COLUMN notified_for;";
+        ledger.connection.execute_batch(sql).unwrap();
+        migrate(&ledger.connection).unwrap();
+        let told = |ledger: &mut Ledger, session: i64| {
+            let read = ledger.read_inbox(session, NOW).unwrap();
+            read.iter().filter(|one| one.detail.contains("production add")).count()
+        };
+        assert_eq!([told(&mut ledger, project), told(&mut ledger, builder)], [1, 0]);
+        let sql = "SELECT count(*) FROM deliveries WHERE source_id LIKE 'production-begin:%'";
+        let count: i64 = ledger.connection.query_row(sql, [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1, "nobody works on the other one");
     }
 
     #[test]

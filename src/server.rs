@@ -39,7 +39,7 @@ use crate::opener;
 use crate::outbox::SendState;
 use crate::pause::Stopped;
 use crate::pictures::MAX_COUNT;
-use crate::production::{ItemChange, Production};
+use crate::production::{ItemChange, Production, Release};
 use crate::projects::WorkKind;
 use crate::questions::{Answer, Question, QuestionKind, QuestionState, Refused};
 use crate::quotes::Quote;
@@ -1165,6 +1165,11 @@ pub fn send_notices(state: &AppState, outages: &mut Outages, now: i64) -> anyhow
             ledger.mark_limit_notified(&limit)?;
         }
     }
+    for (release, days, count) in ledger.near_releases(now)? {
+        if send(release_body(&release, days, count)) {
+            ledger.mark_release_notified(&release)?;
+        }
+    }
     let waited = |(question, _): &(Question, String)| now - question.created_at;
     // What keeps work from going on never hides in a sum.
     let (first, others) = ledger.quiet_questions()?.into_iter().partition(|(question, _)| question.comes_first());
@@ -1368,6 +1373,17 @@ fn limit_body(limit: &Limit) -> NoticeBody {
             .to_string(),
         item_key: Some(format!("limit:{}", limit.name)),
         page: Some("/usage".to_string()),
+        ..NoticeBody::default()
+    }
+}
+
+fn release_body(release: &Release, days: i64, count: usize) -> NoticeBody {
+    let when = if days == 0 { "は今日".to_string() } else { format!("まで あと {days} 日") };
+    NoticeBody {
+        title: format!("{}{when}。残り {count} 件", release.name),
+        body: "本番に出すまでにすることが残っています".to_string(),
+        item_key: Some(format!("release:{}", release.id)),
+        page: Some("/production".to_string()),
         ..NoticeBody::default()
     }
 }
@@ -2620,6 +2636,26 @@ mod tests {
         for page in ["/search?words=x", "/questions/1"] {
             assert!(fixture.get(page).send().await.unwrap().status().is_success());
         }
+    }
+
+    #[tokio::test]
+    async fn near_release_notifies_once_and_leads_to_what_is_left() {
+        let fixture = Fixture::new().await;
+        /// 2027-01-18 12:00 UTC, which is that day after 9:00 in every zone from -3 to +11.
+        const NOON: i64 = 1_800_273_600_000;
+        {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let work = ledger.add_work("Exports", 1).unwrap();
+            ledger.add_release("冬の改修", "2027-01-20", None, Some("20 日に出す"), 1).unwrap();
+            let new = json!({"text": "Merge the API", "time": "before", "who": "unknown"});
+            ledger.add_item(work, serde_json::from_value(new).unwrap(), 1).unwrap();
+        }
+        let sent = notices(&fixture, NOON);
+        assert_eq!(
+            sent.iter().map(|notice| (notice.title.as_str(), notice.page.as_deref())).collect::<Vec<_>>(),
+            [("冬の改修まで あと 2 日。残り 1 件", Some("/production"))]
+        );
+        assert_eq!(notices(&fixture, NOON), []);
     }
 
     #[tokio::test]
