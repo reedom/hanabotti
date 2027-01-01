@@ -6,6 +6,8 @@ import type { WorkCard } from "./generated/WorkCard";
 import { headline, isFinished, stateNameOf } from "./labels";
 import { ClosedList, ClosedPage } from "./ClosedPage";
 import { CopiedCommand } from "./CopiedCommand";
+import { entryOf } from "./production";
+import { ProductionPage } from "./ProductionPage";
 import { Project } from "./Project";
 import { FirstReach } from "./ReachPicker";
 import { ChangesPage } from "./PullChanges";
@@ -76,7 +78,7 @@ export function App() {
   const ended = closed.find((work) => work.id === id);
   const talks = (work: WorkCard) => talksOf(body, work, buildOf(work));
   // The app shows it on the tab. The page of a document and the inbox set their own.
-  const title = opened?.name ?? ended?.name ?? ({ "/lessons": "あとで理解すること", "/awaited": "相手の返事待ち" }[location.pathname] ?? "hanabotti");
+  const title = opened?.name ?? ended?.name ?? ({ "/lessons": "あとで理解すること", "/awaited": "相手の返事待ち", "/production": "本番に出すまで" }[location.pathname] ?? "hanabotti");
   useEffect(() => {
     if (subject === null && pullOfPath(location.pathname) === null && !["/inbox", "/search"].includes(location.pathname)) window.document.title = title;
   }, [title]);
@@ -142,6 +144,7 @@ export function App() {
   if (location.pathname === "/inbox") return withTray(<Inbox board={body} onError={setReport} />, "連絡のページ");
   if (location.pathname === "/search") return withTray(<SearchPage board={body} now={now} />, "検索のページ");
   if (location.pathname === "/awaited") return withTray(<AwaitedPage board={body} now={now} />, "相手の返事待ちのページ");
+  if (location.pathname === "/production") return withTray(<ProductionPage board={body} now={now} onError={setReport} />, "「本番に出すまで」のページ");
   if (location.pathname === "/usage") return withTray(<UsagePage board={body} now={now} />, "使用量のページ");
   if (location.pathname === "/lessons") {
     return withTray(body ? <Lessons body={body} onError={setReport} /> : <Bar name="読み込み中" />, "「あとで理解すること」のページ");
@@ -163,6 +166,7 @@ export function App() {
   }
   const away = body?.away ?? null;
   const awaited = awaitedOf(works).length;
+  const production = entryOf(body?.production, now);
   const high = running(body?.limits ?? [], now).filter(isHigh);
   return withTray(
     <>
@@ -170,6 +174,7 @@ export function App() {
       <header className="page">
         <h2>{body ? headline(current, waiting) : "読み込み中"}</h2>
         <nav>
+          {production && <a href="/production">{production}</a>}
           {unread && <a href="/lessons">あとで理解する（{unread}）</a>}
           {awaited > 0 && <a href="/awaited">相手の返事待ち {awaited}</a>}
           <a href="/usage">使用量{high.map(({ title, used }) => ` ${title} ${Math.floor(used)}%`)}</a>

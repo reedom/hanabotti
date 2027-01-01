@@ -6,6 +6,7 @@ import { takesEscape } from "./escape";
 import type { Question } from "./generated/Question";
 import type { WorkCard } from "./generated/WorkCard";
 import { useTerminalName } from "./Linked";
+import { useItems } from "./StopAll";
 
 const SHOWN = 5;
 
@@ -36,7 +37,7 @@ function CloseDialog({ dialog, work, build, questions, onError }: Closing & { di
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const terminal = useTerminalName();
-  const { tasks, pulls, questions: open, agents } = endingOf(work, build, questions);
+  const { tasks, pulls, questions: open, agents, items } = endingOf(work, build, questions, useItems());
   const end = async () => {
     setIsBusy(true);
     const failure = await send({ action: "close", body: { work: work.id } });
@@ -54,6 +55,7 @@ function CloseDialog({ dialog, work, build, questions, onError }: Closing & { di
         <Part name="終わっていない作業" items={tasks.map(({ title }) => title)}>途中で止まる</Part>
         <Part name="開いている PR" items={pulls.map(({ number, title }) => `#${number} ${title}`)}>閉じない。自動のマージと、dev と QA の自動の確認は止まる</Part>
         <Part name="答え待ちの質問" items={open.map(({ title }) => title)}>取り下げる。再開しても戻らない</Part>
+        <Part name="本番に出すまでにすること" items={items.map(({ text }) => text)}>「本番に出すまで」のページに残る</Part>
         <p>図解の中身は、終えてから 14 日で消える。その前に再開すれば残る。</p>
         <div role="alert">{error && <p className="warning">{error}</p>}</div>
         <div className="buttons">

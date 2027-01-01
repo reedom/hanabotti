@@ -177,6 +177,7 @@ func otherAppsReachOnlyWhatWasStartedForThem(beside: Beside, port: Int, label: S
     #expect(PageAction(rawValue: "reopen")?.path == "/api/reopen")
     #expect(PageAction(rawValue: "stop")?.path == "/api/stop")
     #expect(PageAction(rawValue: "resume")?.path == "/api/resume")
+    #expect(PageAction(rawValue: "production")?.path == "/api/production")
     #expect(PageAction(rawValue: "../state") == nil)
 }
 

@@ -13,6 +13,7 @@ use crate::github::{Merging, PullSource};
 use crate::ledger::{
     CheckState, DeliveryKind, Ledger, NewDelivery, PullKey, PullState, PullStatus, conflict_id, failure_id,
 };
+use crate::production;
 use crate::serve::now_ms;
 use crate::without_ci;
 
@@ -183,6 +184,9 @@ pub async fn watch<S: PullSource + Merging + Comments>(
         if let Err(error) = poll(source, ledger, direct, policy, failing, now_ms()).await {
             eprintln!("github: could not update the ledger: {error:#}");
             failing.send_replace(true);
+        }
+        if let Err(error) = production::look_at_pulls(source, ledger, now_ms()).await {
+            eprintln!("github: could not read what production waits for, trying again: {error:#}");
         }
     }
 }

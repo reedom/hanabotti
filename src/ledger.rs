@@ -23,6 +23,7 @@ use crate::linear;
 use crate::outbox;
 use crate::pause;
 use crate::pictures;
+use crate::production;
 use crate::projects::{self, About};
 use crate::purge;
 use crate::questions::{self, from_word, word};
@@ -435,7 +436,7 @@ UPDATE works SET place = (
     ORDER BY sessions.id DESC LIMIT 1
 );
 ";
-const SCHEMA_VERSION: i64 = 59;
+const SCHEMA_VERSION: i64 = 60;
 
 /// Databases of stage 1 have the version 0, like new ones.
 fn migrate(connection: &mut Connection) -> Result<()> {
@@ -628,6 +629,9 @@ fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if found < 59 {
         transaction.execute_batch(projects::ANSWER_CHANGES)?;
+    }
+    if found < 60 {
+        transaction.execute_batch(production::CHANGES)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;

@@ -37,6 +37,7 @@ pub mod outbox;
 pub mod pause;
 mod pictures;
 pub mod place;
+pub mod production;
 pub mod projects;
 mod purge;
 pub mod questions;

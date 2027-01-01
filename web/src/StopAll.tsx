@@ -14,6 +14,8 @@ export const Stoppable = ({ board, onError, children }: { board: BoardBody | nul
 
 export const useIsStopped = (): boolean => useContext(Context).board?.stopped != null;
 
+export const useItems = () => useContext(Context).board?.production.items ?? [];
+
 /** The round whose list the user has closed. The other pages do not open it again. */
 const CLOSED = "still-going-closed";
 

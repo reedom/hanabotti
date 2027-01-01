@@ -39,6 +39,7 @@ use crate::opener;
 use crate::outbox::SendState;
 use crate::pause::Stopped;
 use crate::pictures::MAX_COUNT;
+use crate::production::{ItemChange, Production};
 use crate::projects::WorkKind;
 use crate::questions::{Answer, Question, QuestionKind, QuestionState, Refused};
 use crate::quotes::Quote;
@@ -176,6 +177,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/usage", get(show_usage))
         .route("/api/present", post(note_present))
         .route("/api/away/read", post(read_away))
+        .route("/production", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
+        .route("/api/production", post(change_production))
         .route("/awaited", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
         .route("/usage", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
         .route("/pulls/{owner}/{name}/{number}", get(|| async { asset(HTML, include_str!("../web/dist/index.html")) }))
@@ -424,6 +427,8 @@ struct BoardBody {
     stopped: Option<Stopped>,
     /// The latest time in which the user was away. None before the first one.
     away: Option<Away>,
+    /// What is left to do until something is in production.
+    production: Production,
     /// Only the windows that Claude Code told about. None of them may have come yet.
     limits: Vec<Limit>,
     github: GithubState,
@@ -454,7 +459,7 @@ fn attention(items: &[Item]) -> usize {
 }
 
 async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, ApiError> {
-    let (works, closed, questions, lessons, talks, unseen, stopped, limits, away, first_reach, folders) = {
+    let (works, closed, questions, lessons, talks, unseen, stopped, limits, away, first_reach, folders, production) = {
         let ledger = state.ledger.lock().expect("no panics while locked");
         (
             ledger.board()?,
@@ -468,6 +473,7 @@ async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, Ap
             ledger.away()?,
             ledger.first_reach()?,
             ledger.build_folders()?,
+            ledger.production(now_ms())?,
         )
     };
     let repository_stops = state.repository_stops.of_works(&works, &folders);
@@ -484,6 +490,7 @@ async fn show_board(State(state): State<AppState>) -> Result<Json<BoardBody>, Ap
         talk_counts: talks.counts,
         unseen,
         stopped,
+        production,
         limits,
         away,
         github,
@@ -568,6 +575,46 @@ async fn show_times(
     Query(request): Query<WorkRequest>,
 ) -> Result<Json<Times>, ApiError> {
     Ok(Json(state.ledger.lock().expect("no panics while locked").times(request.work)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProductionRequest {
+    #[serde(default)]
+    item: Option<ItemOfUser>,
+    #[serde(default)]
+    release: Option<ReleaseOfUser>,
+}
+
+/// What the page does not send stays as it was.
+#[derive(Deserialize)]
+struct ItemOfUser {
+    id: i64,
+    #[serde(flatten)]
+    change: ItemChange,
+}
+
+#[derive(Deserialize)]
+struct ReleaseOfUser {
+    id: i64,
+    name: String,
+    date: String,
+}
+
+async fn change_production(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<ProductionRequest>,
+) -> Result<StatusCode, ApiError> {
+    require_key(&state, &headers)?;
+    let mut ledger = state.ledger.lock().expect("no panics while locked");
+    if let Some(ItemOfUser { id, change }) = request.item {
+        ledger.change_item_for_user(id, change, now_ms())??;
+    }
+    if let Some(ReleaseOfUser { id, name, date }) = request.release {
+        ledger.change_release(id, &name, &date)??;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn stop_all(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
@@ -2129,6 +2176,33 @@ mod tests {
         let body = json!({"pulls": [pull(1, "qa"), pull(2, "merge")]});
         assert_eq!(status(send(&fixture, "/api/reach", &body).header(app_key::HEADER, KEY)).await, 204);
         assert_eq!(reaches(&fixture.list("/api/board").await), ["qa", "merge"]);
+    }
+
+    #[tokio::test]
+    async fn only_the_app_changes_what_is_left_until_production() {
+        let fixture = Fixture::new().await;
+        std::fs::write(&fixture.state.key_file, KEY_HASH).unwrap();
+        {
+            let mut ledger = fixture.state.ledger.lock().unwrap();
+            let work = ledger.add_work("Exports", 1).unwrap();
+            ledger.add_release("Winter", "2999-01-20", None, Some("20 日に出す"), 1).unwrap();
+            let new = json!({"text": "Merge the API", "time": "before", "who": "unknown"});
+            ledger.add_item(work, serde_json::from_value(new).unwrap(), 1).unwrap();
+        }
+        let post = |body: Value| send(&fixture, "/api/production", &body);
+        let who = json!({"item": {"id": 1, "who": {"other": "Sales"}}});
+        assert_eq!(status(post(who.clone())).await, 403);
+        assert_eq!(status(post(who).header(app_key::HEADER, KEY)).await, 204);
+        let undated = json!({"item": {"id": 1, "state": "done", "release": null}});
+        assert_eq!(status(post(undated).header(app_key::HEADER, KEY)).await, 204);
+        let release = json!({"release": {"id": 1, "name": "Winter", "date": "2999-01-21"}});
+        assert_eq!(status(post(release).header(app_key::HEADER, KEY)).await, 204);
+        assert_eq!(status(post(json!({"item": {"id": 9, "state": "done"}})).header(app_key::HEADER, KEY)).await, 422);
+        let production = &fixture.list("/api/board").await["production"];
+        assert_eq!(production["releases"][0]["date"], "2999-01-21");
+        let item = &production["items"][0];
+        assert_eq!((&item["who"]["other"], &item["state"]), (&json!("Sales"), &json!("done")));
+        assert_eq!((&item["release"], &item["text"]), (&Value::Null, &json!("Merge the API")));
     }
 
     #[tokio::test]

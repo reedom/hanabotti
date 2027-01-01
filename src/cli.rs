@@ -20,11 +20,12 @@ use crate::follow::Post;
 use crate::github::{Gh, Merging, PullSource};
 use crate::github_reply;
 use crate::last_step::LastStep;
-use crate::ledger::{Delivery, DeliveryKind, Ledger, PullKey, PullStatus};
+use crate::ledger::{Delivery, DeliveryKind, Ledger, PullKey, PullState, PullStatus};
 use crate::linear::{self, AddedDocument, DocumentPlace, LinearError, WantedFields, Words};
 use crate::logins::{self, Logins};
 use crate::moving::{self, Look};
 use crate::outbox::{self, Draft, NewTicket, Parent, SendState, Service};
+use crate::production::{ItemChange, ItemState, Need, NewItem};
 use crate::projects::{NewTask, NoteKind, Phase, Spot, Talk, TaskChange, TaskState, Turn, WorkKind};
 use crate::questions::{
     ACTION_DONE, ACTION_REFUSED, Answer, AnsweredBy, Author, Blocks, BuildPlan, Choice, Depth, NONE_CHOSEN,
@@ -104,6 +105,14 @@ pub const USAGE: &str = "usage:
   hanabotti task set TASK < JSON              (state, note, tickets: [\"DEMO-1\"] instead of the earlier ones, question: NUMBER if waiting, waits_for if stopped, is_unchanged: true if a done task changed no file)
   hanabotti note add < JSON                   (kind: decision|rejected|memory, text, reason)
   hanabotti note remove NOTE
+  hanabotti production add < JSON             (text, reason, time: before|day|after the release, who: owner|agent|unknown|{\"other\": NAME or what they do}, pull: \"OWNER/NAME#1\",
+                                              needs: [{\"item\": NUMBER}, {\"pull\": \"OWNER/NAME#1\"}, {\"other\": TEXT}], release: NUMBER or null while nobody knows when),
+                                              what is left to do until your work is in production. Without release, it is the next one. The merge of
+                                              its pull request ends it. Nobody but you can tell when other is over: take it out of needs then
+  hanabotti production set ITEM < JSON        the same fields. Those that are left out stay as they are
+  hanabotti production done|drop|open ITEM    somebody did it, nobody has to do it after all, or it is left to do again
+  hanabotti production release < JSON         (name, date: 2027-01-20, and either link: where the date stands, or user_request: the words of the user as they
+                                              are), and returns its number. Only the user changes the date, in the app
   hanabotti thread set MESSAGE-LINK < JSON    (title, turn: me|them|done, next, due: 2026-12-25)
   hanabotti watch add|remove MESSAGE-LINK|CHANNEL-ID
   hanabotti ask [--stops PULLS]               reads {\"title\", \"background\", \"effect\", \"advice\", \"choices\": [{\"label\", \"detail\"}], \"is_multiple\", \"panels\": [{\"title\", \"rows\": [[\"left\", \"right\"]]}], \"documents\": [DOCUMENT], \"follows\": QUESTION whose answer led to this one, \"blocks\", \"action\"}
@@ -809,6 +818,10 @@ enum Change {
     SetThread { to: String },
     Watch { to: String },
     Unwatch { to: String },
+    AddItem,
+    SetItem { item: i64 },
+    MoveItem { item: i64, state: ItemState },
+    AddRelease,
 }
 
 fn is_date(text: &str) -> bool {
@@ -844,6 +857,15 @@ struct NewsInput {
     replaces: Option<i64>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseInput {
+    name: String,
+    date: String,
+    link: Option<String>,
+    user_request: Option<String>,
+}
+
 /// None when the arguments are no project command.
 fn parse_change(arguments: &[&str]) -> Result<Option<Change>> {
     let is_text = |text: &str| !text.trim().is_empty() && !text.starts_with("--");
@@ -861,6 +883,17 @@ fn parse_change(arguments: &[&str]) -> Result<Option<Change>> {
         ["thread", "set", to] => Change::SetThread { to: to.to_string() },
         ["watch", "add", to] => Change::Watch { to: to.to_string() },
         ["watch", "remove", to] => Change::Unwatch { to: to.to_string() },
+        ["production", "add"] => Change::AddItem,
+        ["production", "release"] => Change::AddRelease,
+        ["production", "set", item] => Change::SetItem { item: item.parse().context("ITEM is a number")? },
+        ["production", word @ ("done" | "drop" | "open"), item] => Change::MoveItem {
+            item: item.parse().context("ITEM is a number")?,
+            state: match word {
+                "done" => ItemState::Done,
+                "drop" => ItemState::Dropped,
+                _ => ItemState::Open,
+            },
+        },
         _ => return Ok(None),
     }))
 }
@@ -1400,10 +1433,48 @@ fn own_work(ledger: &Ledger, pull: Option<&PullKey>) -> Result<i64> {
     Ok(work)
 }
 
+fn named_in(needs: &mut [Need]) -> impl Iterator<Item = &mut String> {
+    needs.iter_mut().filter_map(|need| match need {
+        Need::Pull(pull) => Some(pull),
+        _ => None,
+    })
+}
+
+/// An item would wait forever for a pull request that is not there. Gives each one the name that GitHub has for it.
+async fn find_pulls(named: impl Iterator<Item = &mut String>) -> Result<Vec<(PullKey, PullState)>> {
+    let named: Vec<&mut String> = named.collect();
+    if named.is_empty() {
+        return Ok(vec![]);
+    }
+    let pulls: Vec<PullKey> = named.iter().map(|pull| pull.parse()).collect::<Result<_>>()?;
+    let github = Gh { path: Config::load()?.gh_path, can_write: false };
+    let found = github.status(&pulls).await?;
+    let mut states = vec![];
+    for (name, pull) in named.into_iter().zip(pulls) {
+        let (_, status) =
+            found.iter().find(|(found, _)| *found == pull).with_context(|| format!("GitHub has no {pull}"))?;
+        let pull = PullKey { repo: status.repo.clone(), number: pull.number };
+        *name = pull.to_string();
+        states.push((pull, status.state));
+    }
+    Ok(states)
+}
+
+fn note_states(ledger: &mut Ledger, states: &[(PullKey, PullState)], now: i64) -> Result<()> {
+    states.iter().try_for_each(|(pull, state)| ledger.note_pull_state(pull, *state, now))
+}
+
 async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Result<Value> {
     let for_any_work = matches!(change, Change::Name | Change::News | Change::Watch { .. } | Change::Unwatch { .. });
+    let is_about_production =
+        matches!(change, Change::AddItem | Change::SetItem { .. } | Change::MoveItem { .. } | Change::AddRelease);
     let is_known = ledger.board()?.iter().any(|card| {
-        card.id == work && (for_any_work || matches!(card.about.kind, WorkKind::Project | WorkKind::Build))
+        let is_fitting = match card.about.kind {
+            WorkKind::Project | WorkKind::Build => true,
+            WorkKind::Single => for_any_work || is_about_production,
+            WorkKind::Concierge => for_any_work,
+        };
+        card.id == work && is_fitting
     });
     if !is_known {
         bail!("work {work} is not a project");
@@ -1508,6 +1579,29 @@ async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Resul
             let thread_ts = to.split_once("thread_ts=").and_then(|(_, rest)| rest.split('&').next());
             let link = ts.as_ref().map(|ts| message_link(settings, &channel, ts, None)).unwrap_or_default();
             ledger.unwatch(work, &channel, thread_ts.or(ts.as_deref()), &link)?;
+        }
+        Change::AddItem => {
+            let mut new: NewItem = read_input()?;
+            let states = find_pulls(new.pull.iter_mut().chain(named_in(&mut new.needs))).await?;
+            let item = ledger.add_item(records, new, now)?;
+            note_states(ledger, &states, now)?;
+            return Ok(json!({ "item": item }));
+        }
+        Change::SetItem { item } => {
+            let mut wanted: ItemChange = read_input()?;
+            let needs = wanted.needs.iter_mut().flat_map(|needs| named_in(needs));
+            let states = find_pulls(wanted.pull.iter_mut().flatten().chain(needs)).await?;
+            ledger.change_item(records, item, wanted, now)?;
+            note_states(ledger, &states, now)?;
+        }
+        Change::MoveItem { item, state } => {
+            let wanted = ItemChange { state: Some(state), ..ItemChange::default() };
+            ledger.change_item(records, item, wanted, now)?;
+        }
+        Change::AddRelease => {
+            let ReleaseInput { name, date, link, user_request } = read_input()?;
+            let release = ledger.add_release(&name, &date, link.as_deref(), user_request.as_deref(), now)?;
+            return Ok(json!({ "release": release }));
         }
     }
     Ok(json!({ "ok": true }))
@@ -1986,7 +2080,7 @@ pub async fn run(arguments: &[String]) -> Result<()> {
             ledger.set_doing(&pull, &doing, now_ms())?;
             json!({ "ok": true })
         }
-        Command::Status => json!({ "works": ledger.board()? }),
+        Command::Status => json!({ "works": ledger.board()?, "production": ledger.production(now_ms())? }),
         Command::Conversation { topic } => describe_conversation(&ledger, session()?, topic)?,
         Command::RenameRepository { old, new, is_trial: true } => {
             json!(renaming::try_out(&ledger.connection, &old, &new)?)
@@ -2176,6 +2270,10 @@ mod tests {
             "note remove 2",
             "thread set https://a.test/x",
             "watch add C1 --work 2",
+            "production add",
+            "production set 3",
+            "production done 3",
+            "production release --work 2",
         ] {
             assert!(parsed(text).is_ok(), "{text}");
         }
@@ -2196,6 +2294,9 @@ mod tests {
             "thread set",
             "watch add",
             "status --work 1",
+            "production set",
+            "production done x",
+            "production gone 3",
             "work add Label",
             "work add Label --pull app#1",
             "work add Label --ticket DEMO-1 --pull acme/app#1",

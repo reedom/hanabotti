@@ -22,6 +22,9 @@ UPDATE pulls SET last_reason = NULL;
 /// The later versions are so small that they go with this one.
 #[cfg(test)]
 pub(crate) const UNDO: &str = "
+DROP TABLE production_pulls;
+DROP TABLE production_items;
+DROP TABLE releases;
 ALTER TABLE threads DROP COLUMN waiting_since;
 ALTER TABLE works DROP COLUMN later_reach;
 ALTER TABLE works DROP COLUMN thread;

@@ -5,6 +5,7 @@ import type { GithubState } from "./GithubState";
 import type { Limit } from "./Limit";
 import type { LinearState } from "./LinearState";
 import type { Posted } from "./Posted";
+import type { Production } from "./Production";
 import type { Question } from "./Question";
 import type { RepositoryStop } from "./RepositoryStop";
 import type { Step } from "./Step";
@@ -52,6 +53,10 @@ stopped: Stopped | null,
  * The latest time in which the user was away. None before the first one.
  */
 away: Away | null, 
+/**
+ * What is left to do until something is in production.
+ */
+production: Production, 
 /**
  * Only the windows that Claude Code told about. None of them may have come yet.
  */

@@ -259,7 +259,7 @@ impl Awaited {
 }
 
 /// `now` is None for the time of the clock.
-fn day(connection: &Connection, now: Option<i64>) -> Result<String> {
+pub(crate) fn day(connection: &Connection, now: Option<i64>) -> Result<String> {
     let sql = "SELECT date(ifnull(?1 / 1000, unixepoch()), 'unixepoch', 'localtime')";
     Ok(connection.query_row(sql, [now], |row| row.get(0))?)
 }
