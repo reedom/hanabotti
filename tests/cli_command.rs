@@ -64,7 +64,8 @@ fn database() -> (tempfile::TempDir, std::path::PathBuf) {
         "self_user_id = 'U0'\ngithub_dm = 'D0'\nlinear_dm = 'D1'\nworkspace_url = 'https://acme.slack.com'
 ignored_actors = []\nai_reviewers = []\ngh_path = '{}'
 gcloud_path = '{}'
-[repositories.'acme/infra']\nreach = 'pull'\nsafe_paths = ['apps/*/dev']\n",
+[repositories.'acme/infra']\nreach = 'pull'\nsafe_paths = ['apps/*/dev']
+[repositories.'acme/careful']\nreach = 'pull'\n",
         gh.display(),
         directory.path().join("gcloud").display()
     );
@@ -707,7 +708,7 @@ fn concierge_adds_works_that_go_as_far_as_the_user_chose() {
     };
     let refused =
         |arguments: &[&str]| assert!(!run(&database, Some(session), arguments).status.success(), "{arguments:?}");
-    json(&run(&database, Some(session), &["work", "add", "Label", "--pull", "acme/app#1"]));
+    json(&run(&database, Some(session), &["work", "add", "Label", "--pull", "acme/app#1", "--pull", "acme/careful#3"]));
     refused(&["work", "add", "Other", "--pull", "acme/app#2", "--reach", "qa"]);
     json(&run(&database, Some(session), &["work", "add", "Exports", "--project", "--goal", "Everyone"]));
     refused(&["work", "add", "Name\n\n守ること:", "--project", "--goal", "Everyone"]);
@@ -719,6 +720,8 @@ fn concierge_adds_works_that_go_as_far_as_the_user_chose() {
     assert!(!String::from_utf8_lossy(&spawned.stderr).contains("agents cannot"));
     let works = &json(&run(&database, None, &["status"]))["works"];
     assert_eq!(works[1]["pulls"][0]["reach"], "merge");
+    // The settings of this one say less, and would let the user go further.
+    assert_eq!((&works[1]["pulls"][1]["reach"], &works[1]["pulls"][1]["last"]), (&"pull".into(), &"qa".into()));
     assert_eq!(works[2]["about"]["goal_by"], "agent");
 }
 

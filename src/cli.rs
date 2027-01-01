@@ -129,7 +129,7 @@ pub const USAGE: &str = "usage:
                                               and lost_by_rewrite: what a rewrite drops although the content does not show it
   hanabotti linear-doc rewrite LINK           reads {\"version\": as returned by read, \"title\", \"content\"}, and replaces the ones given
   hanabotti build --cwd DIRECTORY [--ask]     reads {\"background\", \"advice\"}, and starts the build of your project. Its pull
-                                              requests stop before the merge. --ask lets the user decide whether it
+                                              requests go as far as the user chose for new works. --ask lets the user decide whether it
                                               starts and how far they go. Only then \"advice\" may say something
   hanabotti tell [--to WORK] [--stops PULLS]  reads {\"text\", \"user_request\", \"is_spec_change\"}, for the agent of any work. Without
                                               --to it goes to the build of your project, or to the project of your build.
