@@ -127,6 +127,7 @@ function InstructionPanel({ asked, board, without, onClose }: { asked: Asked<Abo
 /** What the user has sent from the panel, and what came back. The conversation has it all too. */
 function Answers({ peer, thread, board, sent, without }: { peer: Peer; thread: TopicAt; board: BoardBody | null; sent: string[]; without?: number }) {
   const { conversation, hasFailed } = useConversation(peer.id, thread, true, board, null);
+  const [report, setReport] = useState<string | null>(null);
   const said = conversation?.said ?? [];
   const exchanges = exchangesOf(said, sent);
   const seen = seenIn(said, exchanges, conversation?.unseen ?? 0);
@@ -144,12 +145,13 @@ function Answers({ peer, thread, board, sent, without }: { peer: Peer; thread: T
           </div>
           {replies.map((reply) => (
             <div key={reply.id} className="message" data-author="agent">
-              <ReplyBody reply={reply} questions={board?.questions ?? []} without={without} />
+              <ReplyBody reply={reply} questions={board?.questions ?? []} board={board} without={without} onError={setReport} />
             </div>
           ))}
           {replies.length === 0 && <p className="muted">{progress?.instruction === instruction.id ? `${progress.text}。` : ""}返事はここと「会話」に出る{progress?.instruction === instruction.id && <Working progress={progress} />}</p>}
         </LinksOf>
       ))}
+      {report && <p role="alert" className="warning">{report}</p>}
       {hasFailed && <p className="warning">会話を読めなかった</p>}
       {!hasFailed && exchanges.length < sent.length && <p className="muted">送った。返事はここと「会話」に出る</p>}
     </>

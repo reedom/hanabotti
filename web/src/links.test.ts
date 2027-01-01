@@ -11,7 +11,7 @@ const pull = (repo: string, number: number): PullCard => ({
 const work = (id: number, project: number | null, tickets: string[], pulls: PullCard[]): WorkCard => ({
   id, name: `work ${id}`, session: null, pulls,
   about: {
-    kind: project === null ? "project" : "build", project, reach: null, is_unasked: false, is_unfinished: false, goal: "", goal_by: "user", phase: "build",
+    kind: project === null ? "project" : "build", project, reach: null, range: null, is_unasked: false, is_unfinished: false, goal: "", goal_by: "user", phase: "build",
     tickets, ticket_copies: [], tasks: [], notes: [], threads: [], watches: [],
   },
 });

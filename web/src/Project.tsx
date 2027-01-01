@@ -18,6 +18,7 @@ import { Linked } from "./Linked";
 import { matches, menuOf, pageIn } from "./pages";
 import { textOf } from "./pick";
 import { ProjectMenu, useSearch } from "./ProjectMenu";
+import { EarlierStops, Narrowed, WorkRange } from "./RangeCard";
 import { Pulls, ReachOfStart } from "./Pulls";
 import {
   allByState,
@@ -173,12 +174,13 @@ export function Project({
   const tickets = <TicketList picking={hasMap ? { picked, onPick: pick } : null} work={work} build={ended ? undefined : builder} workspace={workspace} questions={questions} linear={linear} untaken={untaken} now={now} />;
   const lists = (
     <>
-      {tickets}
-      {!ended && builder && builder.about.tasks.length === 0 && builder.pulls.length === 0 && <p className="muted">エージェントが作業に分けている</p>}
+      {!ended && !builder && about.range && <WorkRange work={work.id} range={about.range} board={board} onError={onError} />}
       {/* Before the first pull request there is no page for them. */}
       {hasStarted && <p>実装を始めた。自動で進むのは {STEP_NAMES[builder.about.reach ?? "pull"]}まで</p>}
       {isStartShown && !hasStarted && !hasMap && <p>PR ごとの範囲は「PR」のページで変えられる</p>}
       {!ended && !hasMap && builder && (isStartShown || pulls.length === 0) && <ReachOfStart build={builder} onError={onError} />}
+      {tickets}
+      {!ended && builder && builder.about.tasks.length === 0 && builder.pulls.length === 0 && <p className="muted">エージェントが作業に分けている</p>}
       {ended && builder && builder.about.tasks.length > 0 && (
         <TaskList title={isAlone ? "作業" : "実装の作業"} groups={allByState(builder.about.tasks)} now={now} />
       )}
@@ -205,6 +207,8 @@ export function Project({
             <h2>{name}</h2>
             {page === "build" && build && !ended && <AgentButton work={build} onError={onError} />}
           </header>
+          {builder && !ended && about.range && <EarlierStops work={work.id} range={about.range} board={board} />}
+          {builder && !ended && about.range && <Narrowed work={work.id} range={about.range} onError={onError} />}
           {end && (page === "build" || page === "pulls") && <p>{end}</p>}
           {page === "build" && (
             <>

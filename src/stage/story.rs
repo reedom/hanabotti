@@ -595,6 +595,14 @@ fn question(title: &str) -> NewQuestion {
 fn start_project(play: &mut Play, now: i64) -> Result<()> {
     let main = play.ledger().add_project(NAME, GOAL, &[], Author::User, now)?;
     play.cast.main = Some(main);
+    {
+        let mut ledger = play.ledger();
+        // The scenes show how the user lets it go further.
+        ledger.set_range(main, Some(Step::Pull), now)?.map_err(|_| anyhow::anyhow!("the range was refused"))?;
+        if let Some(thread) = ledger.topics(play.cast.concierge)?.iter().map(|topic| topic.id).max() {
+            ledger.put_in_thread(main, thread)?;
+        }
+    }
     play.add_agent(main, FOLDER, now)?;
     for (title, key, _) in TASKS.into_iter().chain([CSV]) {
         ticket(play, main, key, title, TODO, now)?;
@@ -719,8 +727,6 @@ pub(super) fn answered(play: &mut Play, work: i64, question: i64, now: i64) -> R
     play.later(work, now + 2 * SECOND, move |play, at| {
         let plan = BuildPlan { cwd: FOLDER.into() };
         let build = play.ledger().start_unasked_build(work, &plan, "一覧をページに分け、絞り込みを足す", at)?;
-        // The scenes show how the user lets it go further.
-        play.ledger().set_build_reach(build, Step::Pull)?;
         play.cast.build = Some(build);
         Ok(())
     });

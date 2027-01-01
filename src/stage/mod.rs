@@ -149,6 +149,7 @@ async fn film(folder: &Folder, marker: &Marker, listener: TcpListener, scene: Sc
     let terminal_trouble = watch::Sender::new(None);
     let mut play = Play::new(ledger.clone(), store.clone());
     let state = AppState {
+        repository_stops: Arc::default(),
         is_incomplete: failing.subscribe(),
         store,
         ledger,

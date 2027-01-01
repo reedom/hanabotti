@@ -674,7 +674,14 @@ mod tests {
             .id;
         let page = ledger.add_document(home, "zeta page", b"<!doctype html><p>zeta body</p>", 62).unwrap();
         ledger.add_document(home, "zeta loose", b"<!doctype html><p>x</p>", 62).unwrap();
-        let reply = NewReply { text: "zeta done", panels: &[], documents: &[page], question: None, thread_title: None };
+        let reply = NewReply {
+            text: "zeta done",
+            panels: &[],
+            documents: &[page],
+            question: None,
+            thread_title: None,
+            range_card: None,
+        };
         ledger.say(project, instruction, &reply, 63).unwrap();
 
         assert_eq!(

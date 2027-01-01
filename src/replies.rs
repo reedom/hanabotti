@@ -6,10 +6,12 @@ use rusqlite::{Connection, OptionalExtension, Params, TransactionBehavior, param
 use serde::Serialize;
 
 use crate::build::{self, Told};
+use crate::closing;
 use crate::documents::{self, DocumentRef};
 use crate::ledger::Ledger;
 use crate::projects::WorkKind;
 use crate::questions::{self, Panel, QuestionKind};
+use crate::range::{self, Card};
 use crate::topics::{self, IS_SHELVED};
 
 /// `instruction` is the `source_id` of the delivery, whose number can come again after a work is removed. So could the
@@ -65,10 +67,14 @@ pub struct Reply {
     /// What the user has to decide before the agent can go on.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub question: Option<i64>,
+    /// The work whose range the user can change here.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub range_card: Option<i64>,
     #[cfg_attr(test, ts(type = "number"))]
     pub created_at: i64,
 }
 
+#[derive(Default)]
 pub struct NewReply<'a> {
     pub text: &'a str,
     pub panels: &'a [Panel],
@@ -76,6 +82,14 @@ pub struct NewReply<'a> {
     pub question: Option<i64>,
     /// Names the thread, if it has no name yet.
     pub thread_title: Option<&'a str>,
+    /// The work whose range the user may want to change.
+    pub range_card: Option<i64>,
+}
+
+impl<'a> NewReply<'a> {
+    pub fn of(text: &'a str) -> Self {
+        NewReply { text, ..NewReply::default() }
+    }
 }
 
 /// How much of a conversation comes at once.
@@ -128,6 +142,8 @@ pub struct Conversation {
     #[cfg_attr(test, ts(type = "number"))]
     pub unseen: i64,
     pub said: Vec<Said>,
+    /// Of the works that the user asked for in the thread, as far back as `said` goes.
+    pub cards: Vec<Card>,
     /// How many came before.
     #[cfg_attr(test, ts(type = "number"))]
     pub left: i64,
@@ -162,7 +178,7 @@ pub struct QuietReplies {
 /// `condition` is SQL about `replies` and `deliveries`. The earliest first.
 fn read(connection: &Connection, condition: &str, params: impl Params) -> Result<Vec<Reply>> {
     let mut statement = connection.prepare(&format!(
-        "SELECT replies.id, deliveries.id, replies.work, text, panels, replies.question, replies.created_at
+        "SELECT replies.id, deliveries.id, replies.work, text, panels, replies.question, replies.created_at, range_card
          FROM replies JOIN deliveries ON deliveries.source_id = instruction WHERE {condition} ORDER BY replies.id"
     ))?;
     let mut rows = statement.query(params)?;
@@ -178,6 +194,7 @@ fn read(connection: &Connection, condition: &str, params: impl Params) -> Result
             documents: documents::among(connection, "reply = ?1", [id])?,
             question: row.get(5)?,
             created_at: row.get(6)?,
+            range_card: row.get(7)?,
         });
     }
     Ok(replies)
@@ -201,10 +218,17 @@ impl Ledger {
         {
             bail!("{question} is a lesson. question names what the user has to answer");
         }
+        if let Some(work) = reply.range_card
+            && (range::of(&transaction, work)?.is_none() || closing::is_closed(&transaction, work)?)
+        {
+            bail!(
+                "work {work} has no range that the user can choose. range_card is the number of a project, or of a work of its own"
+            );
+        }
         transaction.execute(
-            "INSERT INTO replies (work, instruction, text, panels, question, created_at)
-             SELECT work, source_id, ?2, ?3, ?4, ?5 FROM deliveries WHERE source_id = ?1",
-            params![source, reply.text, serde_json::to_string(reply.panels)?, reply.question, now],
+            "INSERT INTO replies (work, instruction, text, panels, question, created_at, range_card)
+             SELECT work, source_id, ?2, ?3, ?4, ?5, ?6 FROM deliveries WHERE source_id = ?1",
+            params![source, reply.text, serde_json::to_string(reply.panels)?, reply.question, now, reply.range_card],
         )?;
         let id = transaction.last_insert_rowid();
         if let Some(title) = reply.thread_title {
@@ -237,7 +261,8 @@ impl Ledger {
             told.into_iter().map(Said::Instruction).chain(replies.into_iter().map(Said::Reply)).collect();
         said.sort_by_key(Said::place);
         let sql = format!("SELECT count(*) FROM ({TIMES}) WHERE at < ?2");
-        let left = self.connection.query_row(&sql, [topic, start], |row| row.get(0))?;
+        let left: i64 = self.connection.query_row(&sql, [topic, start], |row| row.get(0))?;
+        let cards = range::cards_in(&self.connection, topic, start)?;
         let sql = format!(
             "SELECT title, (SELECT count(*) FROM replies JOIN deliveries ON source_id = instruction
                             WHERE topic = topics.id AND seen_at IS NULL), {IS_SHELVED},
@@ -255,6 +280,7 @@ impl Ledger {
                 last_instruction: row.get(3)?,
                 last_reply: row.get(4)?,
                 said,
+                cards,
                 left,
             })
         })?)
@@ -354,7 +380,7 @@ mod tests {
     const BUILD: i64 = 2;
 
     fn with<'a>(text: &'a str, documents: &'a [i64], question: Option<i64>) -> NewReply<'a> {
-        NewReply { text, panels: &[], documents, question, thread_title: None }
+        NewReply { text, panels: &[], documents, question, thread_title: None, range_card: None }
     }
 
     fn replies(ledger: &Ledger) -> Vec<Reply> {

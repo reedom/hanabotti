@@ -13,6 +13,7 @@ use crate::pause;
 #[cfg(test)]
 use crate::questions::Refused;
 use crate::questions::{self, Choice, LOOK_MYSELF, MERGE_AGAIN, NewQuestion, Prompt, QuestionKind, from_word, word};
+use crate::range;
 #[cfg(test)]
 use crate::reach::ReachChange;
 use crate::reach::{self, ReachBy};
@@ -967,14 +968,20 @@ impl Ledger {
             transaction.query_row("SELECT work FROM sessions WHERE id = ?1", [session], |row| row.get(0))?;
         require_newer(&transaction, work, pull, created_at)?;
         let is_own = reach::chosen_by(&transaction, like)? != ReachBy::Work;
+        let most = range::reach_before(&transaction, work, like, reach)?;
         // What the user chose for the rest since then counts, but not against what they chose for that one.
         let limit = chosen_reach(&transaction, work)?.filter(|_| !is_own);
         let reach = limit.map_or(reach, |limit| reach.min(limit));
+        // The other one may have merged before the user wanted the rest to stop earlier.
+        let reach = range::limit_of_new(&transaction, work)?.map_or(reach, |limit| reach.min(limit));
         let (end, by) = reach::reach_of_new(&transaction, work, pull, tasks, reach)?;
         // Nobody has chosen for this one itself, so a task that joins later can still make it shorter.
         let by = if is_own { ReachBy::Task } else { by };
         let new = NewPull { reach: end.min(reach), by, last, ..NewPull::new(pull.clone(), None) };
         insert_pull(&transaction, work, &new)?;
+        if by == ReachBy::Work {
+            range::note_new(&transaction, work, pull, new.reach, most.min(new.last.last))?;
+        }
         history::set_tasks(&transaction, work, pull, tasks)?;
         transaction.commit()?;
         Ok(())

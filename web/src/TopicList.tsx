@@ -5,6 +5,7 @@ import type { BoardBody } from "./generated/BoardBody";
 import type { Topic } from "./generated/Topic";
 import { shortTime } from "./labels";
 import { type Peer, progressText, refusalOf } from "./peers";
+import { RangeCard } from "./RangeCard";
 import { timeOf } from "./ToldList";
 import { hasBegun, inSections, type Sections, sectionsOf } from "./topics";
 import { Writing } from "./Writing";
@@ -102,6 +103,7 @@ export function TopicList({ peer, board, isShown, isStopped, kept, onOpen, onBeg
       ) : (
         <p className="writing muted">{refusal ?? "書くには Hanabotti アプリを使う"}</p>
       )}
+      {peer.work?.about.range?.is_in_thread === false && <RangeCard work={peer.work.id} board={board} onError={onError} />}
       <div role="alert">{hasFailed && <p className="warning">会話を読めなかった</p>}</div>
       {/* Always there, because a line that appears would move the rows. */}
       <p className="topics-order">

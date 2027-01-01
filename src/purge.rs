@@ -246,8 +246,14 @@ mod tests {
             [PROJECT, BUILD, single, concierge].map(|work| scene.ledger.add_document(work, "Page", PAGE, 1).unwrap());
         scene.ledger.instruct(PROJECT, "Sort", &[], "a", 2).unwrap().unwrap();
         let instruction = scene.ledger.told().unwrap()[0].id;
-        let reply =
-            NewReply { text: "Done", panels: &[], documents: &[of_project], question: None, thread_title: None };
+        let reply = NewReply {
+            text: "Done",
+            panels: &[],
+            documents: &[of_project],
+            question: None,
+            thread_title: None,
+            range_card: None,
+        };
         scene.ledger.say(scene.project_session, instruction, &reply, 3).unwrap();
         for work in [PROJECT, single] {
             scene.ledger.close_work(work, 10).unwrap().unwrap();

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Quote } from "./generated/Quote";
 import type { Said } from "./generated/Said";
-import { textOf } from "./transcript";
+import { textOf, withCards } from "./transcript";
 
 const QUOTE: Quote = { text: "更新日の\n順", before: "並びは", after: "にする", is_cut: false, document: null, elements: null, place: null, source: "一覧" };
 const instruction = (changes: object): Said => ({ kind: "instruction", id: 1, user_request: "これなに？", quote: null, is_purged: false, pictures: [], created_at: 1000, ...changes }) as unknown as Said;
@@ -35,4 +35,9 @@ test("表は項目と値の行に、図と画像は題だけにする", () => {
   const documents = [{ id: 7, title: "流れ", media: "html" }, { id: 8, title: "画面", media: "png" }];
   expect(written(reply({ panels, documents }))).toBe("並び順です。\n\n違い\n前: 番号順\n後: 日付順\n\n図: 流れ\n画像: 画面");
   expect(written(instruction({ user_request: null, pictures: [{ id: 9, title: "貼った画像", media: "png" }] }))).toBe("画像: 貼った画像");
+});
+
+test("範囲のカードは、仕事ができた所に入れる", () => {
+  const placed = withCards([instruction({}), reply({})], [{ work: 3, at: 61_000 }, { work: 2, at: 2000 }]);
+  expect(placed.map((one) => (one.kind === "card" ? `card ${one.work}` : one.kind))).toEqual(["instruction", "card 2", "reply", "card 3"]);
 });

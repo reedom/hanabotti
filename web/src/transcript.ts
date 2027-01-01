@@ -1,6 +1,7 @@
 import type { DocumentRef } from "./generated/DocumentRef";
 import type { Panel } from "./generated/Panel";
 import type { Quote } from "./generated/Quote";
+import type { Card } from "./generated/Card";
 import type { Said } from "./generated/Said";
 import { QUOTE_PURGED } from "./ToldList";
 
@@ -28,3 +29,12 @@ export function textOf(one: Said, said: Said[]): string | null {
 }
 
 const joined = (texts: (string | false | null)[]) => texts.filter(Boolean).join("\n\n") || null;
+
+type Placed = Said | ({ kind: "card" } & Card);
+
+/** The cards stand where the works began. What was said at the same moment comes first. */
+export function withCards(said: Said[], cards: Card[]): Placed[] {
+  const placed: Placed[] = [...said, ...cards.map((card) => ({ kind: "card" as const, ...card }))];
+  const timeOf = (one: Placed) => (one.kind === "card" ? one.at : one.created_at);
+  return placed.sort((one, other) => timeOf(one) - timeOf(other));
+}

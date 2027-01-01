@@ -33,7 +33,7 @@ function pull(changes: Partial<PullCard>, ...states: CheckState[]): PullCard {
 }
 
 function work(id: number, ...pulls: PullCard[]): WorkCard {
-  return { id, name: `work ${id}`, about: { kind: "single", project: null, reach: null, is_unasked: false, is_unfinished: false, goal: "", goal_by: "user", phase: "spec", tickets: [], ticket_copies: [], tasks: [], notes: [], threads: [], watches: [] },
+  return { id, name: `work ${id}`, about: { kind: "single", project: null, reach: null, range: null, is_unasked: false, is_unfinished: false, goal: "", goal_by: "user", phase: "spec", tickets: [], ticket_copies: [], tasks: [], notes: [], threads: [], watches: [] },
   session: null, pulls };
 }
 

@@ -1332,3 +1332,42 @@ fn stopped_task_of_a_project_is_saved_only_with_what_it_waits_for() {
     json(&does(&["task", "set", "1"], input));
     assert_eq!((&task()["tickets"][0], &task()["waits"][1]["awaited"]["text"]), (&"DEMO-2".into(), &"legal".into()));
 }
+
+#[test]
+fn agent_makes_the_range_shorter_but_never_longer() {
+    let (_directory, database) = database();
+    let added = json(&run(&database, None, &["work", "add", "Exports", "--project", "--goal", "Everyone exports"]));
+    assert_eq!(added["work"], 1);
+    let mut ledger = Ledger::open(&database).unwrap();
+    let session = ledger.add_session(1, Path::new("/tmp"), 1).unwrap();
+    let reach = |step: &str, input: &str| run_with_input(&database, Some(session), &["reach", step], input);
+    let said = r#"{"user_request": "Only the pull request"}"#;
+    assert!(!reach("pull", r#"{"user_request": " "}"#).status.success());
+    assert!(!run_with_input(&database, None, &["reach", "pull"], said).status.success());
+    assert!(!run_with_input(&database, Some(session), &["reach", "pull", "--work", "2"], said).status.success());
+    assert_eq!(ledger.range(1).unwrap().unwrap().reach, Step::Qa);
+    assert_eq!(json(&reach("pull", said))["reach"], "pull");
+    let refused = reach("qa", said);
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("range_card"));
+    assert_eq!(ledger.range(1).unwrap().unwrap().reach, Step::Pull);
+}
+
+#[test]
+fn work_that_the_concierge_adds_belongs_to_the_thread_that_asked() {
+    let (_directory, database) = database();
+    let mut ledger = Ledger::open(&database).unwrap();
+    let concierge = ledger.start_concierge(1).unwrap();
+    let session = ledger.add_session(concierge, Path::new("/tmp"), 1).unwrap();
+    ledger.instruct(concierge, "Speed up the list", &[], "a", 2).unwrap().unwrap();
+    json(&run(&database, Some(session), &["inbox"]));
+    let add = ["work", "add", "List", "--project", "--goal", "Fast"];
+    let work = json(&run(&database, Some(session), &add))["work"].as_i64().unwrap();
+    assert!(ledger.range(work).unwrap().unwrap().is_in_thread);
+    ledger.instruct(concierge, "And the export", &[], "b", 3).unwrap().unwrap();
+    json(&run(&database, Some(session), &["inbox"]));
+    let refused = run(&database, Some(session), &["work", "add", "Export", "--goal", "Fast"]);
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--thread"));
+    let chosen = run(&database, Some(session), &["work", "add", "Export", "--goal", "Fast", "--thread", "2"]);
+    let work = json(&chosen)["work"].as_i64().unwrap();
+    assert!(ledger.range(work).unwrap().unwrap().is_in_thread);
+}
