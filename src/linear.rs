@@ -647,6 +647,7 @@ impl Linear {
             is_direct: false,
             ticket: None,
             reason: None,
+            expects_reply: true,
         })
     }
 

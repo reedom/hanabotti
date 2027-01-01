@@ -352,6 +352,14 @@ fn ticket_changes(program: &str) -> String {
     )
 }
 
+/// Every agent that writes to people in Slack has conversations there.
+fn conversing(program: &str) -> String {
+    format!(
+        "Slack での人とのやり取りは「{program} thread set '<メッセージのリンク>'」に {{\"title\": \"<何を聞いているか>\", \"turn\": \"them\", \"next\": \"<次に、だれが何をするか>\", \"due\": \"2026-01-31\"}} を渡す。turn は me、them、done のどれか。me はオーナーの側が書く番で、due は期限。決まっていなければ付けない。返信が届くたびに turn を見直し、もう返事を待たないなら done にする。自分のやり取りの番号、題、リンク、turn、due は、「{program} status」の、自分の仕事の threads にある。変えられるのは自分の仕事のものだけ。
+   turn を them にするときは、due に見直す日（明日以降）を必ず書く。相手が期限を書いていればその日、無ければ 3 営業日後を目安にし、相手の休みの時期なら延ばす。返事を待つ文を hanabotti が送ると、見直す日が無いか過ぎていれば、3 営業日後が入る。見直す日の朝に resume が来るので、そこに書かれたとおりに見直す。催促も、いつもどおり draft で出す。"
+    )
+}
+
 /// How to use `draft`, and what comes back from other people. Empty when there is nowhere to write to.
 fn drafting(program: &str, services: ServicesInUse) -> String {
     // Without Slack, hanabotti reads the comments on GitHub itself.
@@ -368,10 +376,18 @@ fn drafting(program: &str, services: ServicesInUse) -> String {
         (true, false) => "<返信するメッセージのリンク。新しく投稿するなら Slack のチャンネルの ID>",
         (false, _) => "<返信するコメントのリンク。新しく投稿するなら Linear のチケットのリンク>",
     };
+    let (expects_reply, waiting) = if services.slack {
+        (
+            ", \"expects_reply\": true",
+            "expects_reply は、Slack に送るときは必ず付ける。相手の返事を待つなら true で、送るとやり取りとして記録される。日報やお知らせのように待たないなら false。false でも、返事が来れば reply で届く。",
+        )
+    } else {
+        ("", "")
+    };
     let how = format!(
         "{places} で人に返信やお知らせをするときは「{program} draft」で文面を出す。PR の話なら --pull OWNER/NAME#番号 を付ける。次の形の JSON を ask と同じ渡し方で渡す。
-   {{\"to\": \"{to}\", \"text\": \"<送る文>\", \"title\": \"<この文面で送ってよいかを聞く 1 文>\", \"background\": \"<何を聞かれ、何を根拠に書いたか>\", \"effect\": \"\", \"advice\": \"\", \"follows\": null, \"blocks\": null}}
-   blocks は ask と同じで、必ず付ける。
+   {{\"to\": \"{to}\", \"text\": \"<送る文>\", \"title\": \"<この文面で送ってよいかを聞く 1 文>\", \"background\": \"<何を聞かれ、何を根拠に書いたか>\", \"effect\": \"\", \"advice\": \"\", \"follows\": null, \"blocks\": null{expects_reply}}}
+   blocks は ask と同じで、必ず付ける。{waiting}
    送ってよいかだけを ask で聞かず、最初から draft で文面を出す。質問への答えを受けて出す文面なら、follows にその質問の番号を入れる。
    オーナーが承認すると hanabotti がオーナーの名前で送り、sent が届く。user_text が実際に送った文。送る前に次へ進む作業は、送れたと決めつけない。「送らない」は answered で届く。文を直すときは withdraw してから出し直す。"
     );
@@ -388,7 +404,8 @@ fn drafting(program: &str, services: ServicesInUse) -> String {
     } else {
         from_github.to_string()
     };
-    step_lines(&[&how, unapproved, &following])
+    let conversing = if services.slack { conversing(program) } else { String::new() };
+    step_lines(&[&how, unapproved, &following, &conversing])
 }
 
 /// The first message to an agent. `board` has the project of a build.
@@ -539,15 +556,6 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
     } else {
         String::new()
     };
-    let talks = if services.slack {
-        format!(
-            "
-   - 人とのやり取りは「{program} thread set '<メッセージのリンク>'」に {{\"title\": \"<何を聞いているか>\", \"turn\": \"them\", \"next\": \"<次に、だれが何をするか>\", \"due\": \"2026-01-31\"}} を渡す。turn は me、them、done のどれか。me はオーナーの側が書く番で、due は期限。決まっていなければ付けない。返信が届くたびに turn を見直す。
-   - turn を them にするときは、due に見直す日（明日以降）を必ず書く。相手が期限を書いていればその日、無ければ 3 営業日後を目安にし、相手の休みの時期なら延ばす。承認された文を hanabotti が送ると、見直す日が無いか過ぎていれば、3 営業日後が入る。見直す日の朝に resume が来るので、そこに書かれたとおりに見直す。催促も、いつもどおり draft で出す。"
-        )
-    } else {
-        String::new()
-    };
     let tickets = if services.linear {
         format!(
             "チケットの題名と状態は「{program} status」の ticket_copies で分かる。
@@ -584,7 +592,7 @@ fn brief_for_project(work: &WorkCard, questions: &[Question], program: &str, ser
    - ほかの人や別の作業を待つなら stopped にし、何を待つかを \"waits_for\" に必ず書く。書けるのは、{{\"task\": <自分か実装の作業の番号>}}、{{\"pull\": \"OWNER/NAME#番号\"}}、{{\"thread\": <status の threads にある番号>}}（相手の返事）、{{\"date\": \"2027-01-07\"}}、{{\"other\": \"<hanabotti には分からないもの。「経理の締め」のように、「を待っている」の前に置ける短い言葉>\"}} で、いくつでも並べられる。書いたものがすべて済むと resume が来る。other を含む作業は、hanabotti には済んだことが分からないので、自分で見直す。
    - 待つものが無い作業は、始めて running にするか、done にする。オーナーが使ったときにしか分からない確認だけが残る作業は、待たずに、確かめていない点を note に書いて done にする。
    - pull の無い resume は、自分の作業についての知らせ。reason を読み、その作業を見直して task set で直す。
-   - 決まったことは「{program} note add」に {{\"kind\": \"decision\", \"text\": \"<決めたこと>\", \"reason\": \"<理由>\"}} を渡して残す。見送った案は kind を rejected、次のエージェントに要ることは memory にする。古くなった記録は「{program} note remove 番号」で消す。番号は「{program} status」で分かる。エージェントが替わると、残るのはこの記録だけ。{talks}
+   - 決まったことは「{program} note add」に {{\"kind\": \"decision\", \"text\": \"<決めたこと>\", \"reason\": \"<理由>\"}} を渡して残す。見送った案は kind を rejected、次のエージェントに要ることは memory にする。古くなった記録は「{program} note remove 番号」で消す。番号は「{program} status」で分かる。エージェントが替わると、残るのはこの記録だけ。
    - {searching}
 3. 判断が要るときは「{program} ask」で聞く。同じ種類の論点は、1 つの表にまとめて聞く。{asking}
    - 実装が始まった後の質問は、答えが決まるまで、この案件の PR のマージをすべて止める。答えで中身が変わりうる PR が決まっていれば「{program} ask --stops OWNER/NAME#番号,OWNER/NAME#番号」、どの PR にも関係しなければ「{program} ask --stops none」で聞く。仮に決めて作った PR は、必ず入れる。迷ったら付けない。出した後は「{program} stops 質問の番号 OWNER/NAME#番号」で直せる（none と all も使える）。前の指定は置き換わるので、止める PR を毎回すべて書く。関係する PR が増えたら直す。

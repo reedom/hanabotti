@@ -125,7 +125,7 @@ pub const USAGE: &str = "usage:
   hanabotti doc add FILE --title TEXT         a page in HTML, or a screenshot in PNG or JPEG
   hanabotti doc open DOCUMENT                 opens a tab in the app of the user
   hanabotti doc save DOCUMENT FILE            writes a document of your work to a new file, also a picture from the user
-  hanabotti draft [--pull OWNER/NAME#NUMBER]  reads {\"to\": \"LINK of a Slack message, or of a ticket or a comment in Linear, or a CHANNEL ID of Slack\", \"text\", \"title\", \"background\", \"effect\", \"advice\", \"follows\": QUESTION, \"blocks\": as for ask, \"calls_person\": true if the text calls a person on purpose}
+  hanabotti draft [--pull OWNER/NAME#NUMBER]  reads {\"to\": \"LINK of a Slack message, or of a ticket or a comment in Linear, or a CHANNEL ID of Slack\", \"text\", \"title\", \"background\", \"effect\", \"advice\", \"follows\": QUESTION, \"blocks\": as for ask, \"calls_person\": true if the text calls a person on purpose, \"expects_reply\": whether you wait for an answer, needed for Slack}
                                               needs_approval is false for a new comment on a ticket of the work in Linear that is assigned to
                                               the user, if it calls nobody. It goes out at once. Otherwise reason tells why the user has to approve.
                                               needs_rewrite is true when only the words in found stand in the way. Then nothing was sent or asked
@@ -324,7 +324,13 @@ struct DraftInput {
     /// Whether the text is meant to call a person, which the user then approves.
     #[serde(default)]
     calls_person: bool,
+    /// Needed in Slack, where the work follows what it sends.
+    expects_reply: Option<bool>,
 }
+
+const EXPECTS_REPLY: &str = "a text for Slack needs \"expects_reply\": true when you wait for an answer, and false for news like a \
+     report of the day. With true, the conversation waits for the others and gets a day to look again. An answer arrives \
+     either way";
 
 /// Where a draft goes.
 #[derive(Debug, PartialEq, Eq)]
@@ -433,6 +439,7 @@ async fn into_draft(slack: &SlackApi, settings: &SlackSettings, to: &str, text: 
         is_direct,
         ticket: None,
         reason: None,
+        expects_reply: true,
     })
 }
 
@@ -507,7 +514,8 @@ impl DraftInput {
         } else {
             // Before the tokens, so that a machine without Slack hears about the settings.
             let settings = config.require_slack()?;
-            into_draft(&SlackApi::from_environment()?, settings, &to, self.text).await?
+            let expects_reply = self.expects_reply.context(EXPECTS_REPLY)?;
+            Draft { expects_reply, ..into_draft(&SlackApi::from_environment()?, settings, &to, self.text).await? }
         };
         Ok(NewQuestion {
             kind: QuestionKind::Send,
@@ -1464,18 +1472,19 @@ fn note_states(ledger: &mut Ledger, states: &[(PullKey, PullState)], now: i64) -
     states.iter().try_for_each(|(pull, state)| ledger.note_pull_state(pull, *state, now))
 }
 
+/// Every kind of work sends texts and so has conversations, which its agent has to keep up to date.
+fn may_change(kind: WorkKind, change: &Change) -> bool {
+    match change {
+        Change::Name | Change::News | Change::Watch { .. } | Change::Unwatch { .. } | Change::SetThread { .. } => true,
+        Change::AddItem | Change::SetItem { .. } | Change::MoveItem { .. } | Change::AddRelease => {
+            kind != WorkKind::Concierge
+        }
+        _ => matches!(kind, WorkKind::Project | WorkKind::Build),
+    }
+}
+
 async fn change_project(ledger: &mut Ledger, work: i64, change: Change) -> Result<Value> {
-    let for_any_work = matches!(change, Change::Name | Change::News | Change::Watch { .. } | Change::Unwatch { .. });
-    let is_about_production =
-        matches!(change, Change::AddItem | Change::SetItem { .. } | Change::MoveItem { .. } | Change::AddRelease);
-    let is_known = ledger.board()?.iter().any(|card| {
-        let is_fitting = match card.about.kind {
-            WorkKind::Project | WorkKind::Build => true,
-            WorkKind::Single => for_any_work || is_about_production,
-            WorkKind::Concierge => for_any_work,
-        };
-        card.id == work && is_fitting
-    });
+    let is_known = ledger.board()?.iter().any(|card| card.id == work && may_change(card.about.kind, &change));
     if !is_known {
         bail!("work {work} is not a project");
     }
@@ -2116,6 +2125,25 @@ mod tests {
             })),
             r#"{"last":"pull","last_reason":{"added":[],"beyond":"qa","kind":"outside","paths":["deploy/prd.yaml"]},"ok":true}"#
         );
+    }
+
+    #[test]
+    fn every_work_keeps_its_conversations_up_to_date() {
+        let set = Change::SetThread { to: "https://acme.slack.com/archives/C1/p1797926785830279".into() };
+        for kind in [WorkKind::Project, WorkKind::Build, WorkKind::Single, WorkKind::Concierge] {
+            assert!(may_change(kind, &set), "{kind:?}");
+        }
+        assert!(!may_change(WorkKind::Concierge, &Change::AddNote) && !may_change(WorkKind::Single, &Change::AddTask));
+    }
+
+    #[tokio::test]
+    async fn text_for_slack_says_whether_it_waits_for_an_answer() {
+        let input = json!({"to": "C1", "text": "Done", "title": "Send?", "background": "News", "blocks": null});
+        let input: DraftInput = serde_json::from_value(input).unwrap();
+        let slack = "self_user_id = 'U1'\nworkspace_url = 'https://acme.slack.com'";
+        let config = Config::parse(slack).unwrap();
+        let error = input.into_question(None, &config).await.unwrap_err().to_string();
+        assert!(error.contains("expects_reply"), "{error}");
     }
 
     fn parsed(text: &str) -> Result<Command> {

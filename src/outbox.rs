@@ -75,6 +75,13 @@ pub struct Draft {
     /// Why the user has to approve it. None when it went out without that, or came before this was kept.
     #[serde(default)]
     pub reason: Option<String>,
+    /// Whether the work waits for an answer. Drafts from before this was kept do.
+    #[serde(default = "expects_reply")]
+    pub expects_reply: bool,
+}
+
+fn expects_reply() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +415,7 @@ pub(crate) mod tests {
                 is_direct: false,
                 ticket: None,
                 reason: None,
+                expects_reply: true,
             }),
             build: None,
             moving: None,

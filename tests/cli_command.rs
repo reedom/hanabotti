@@ -589,7 +589,7 @@ fn draft(database: &Path, url: Option<&str>, to: &str, text: &str) -> Output {
         command.env("HANABOTTI_SLACK_URL", url);
     }
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let input = serde_json::json!({ "to": to, "text": text, "title": "Send this?", "background": "They asked.", "blocks": null });
+    let input = serde_json::json!({ "to": to, "text": text, "title": "Send this?", "background": "They asked.", "blocks": null, "expects_reply": false });
     let _ = child.stdin.take().unwrap().write_all(input.to_string().as_bytes());
     child.wait_with_output().unwrap()
 }
@@ -631,6 +631,7 @@ fn draft_names_the_place_as_slack_knows_it() {
     assert_eq!((stored.channel.as_str(), stored.thread_ts.as_deref()), ("C1", Some("99.000001")));
     assert_eq!((stored.place.as_str(), stored.link.as_str()), ("#support", link));
     assert_eq!(stored.names, [("U1".to_string(), "Hana".to_string())]);
+    assert!(!stored.expects_reply);
     let parent = stored.parent.unwrap();
     assert_eq!((parent.author.as_str(), parent.text.as_str()), ("Hana", "When, @Hana?"));
 }
@@ -653,6 +654,34 @@ fn draft_that_cannot_go_out_is_not_listed() {
         assert!(!draft(&database, url, to, text).status.success(), "{to} {text}");
     }
     assert_eq!(Ledger::open(&database).unwrap().questions().unwrap(), []);
+}
+
+#[test]
+fn concierge_keeps_its_own_conversations_up_to_date() {
+    let (_directory, database) = database();
+    json(&run(&database, None, &["work", "add", "Exports", "--project", "--goal", "Everyone"]));
+    let mut ledger = Ledger::open(&database).unwrap();
+    let concierge = ledger.start_concierge(1).unwrap();
+    let session = ledger.add_session(concierge, Path::new("/tmp"), 1).unwrap();
+    let url = slack();
+    let set = |input: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hanabotti"));
+        command.args(["thread", "set", "https://acme.slack.com/archives/C1/p100000001"]);
+        command.env("HANABOTTI_DB", &database).env("HOME", database.parent().unwrap());
+        command.env("HANABOTTI_SESSION", session.to_string()).env("HANABOTTI_SLACK_URL", &url);
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        json(&child.wait_with_output().unwrap());
+        let status = json(&run(&database, Some(session), &["status"]));
+        let works = status["works"].as_array().unwrap();
+        let threads = |work: i64| works.iter().find(|one| one["id"] == work).unwrap()["about"]["threads"].clone();
+        assert_eq!(threads(1), serde_json::json!([]), "the other work has none");
+        threads(concierge)[0].clone()
+    };
+    let waiting = set(r#"{"title": "Limit", "turn": "them", "due": "2999-01-06"}"#);
+    assert_eq!((&waiting["turn"], &waiting["due"]), (&"them".into(), &"2999-01-06".into()));
+    assert!(waiting["id"].is_i64() && waiting["link"].is_string());
+    assert_eq!(set(r#"{"title": "Limit", "turn": "done"}"#)["turn"], "done");
 }
 
 #[test]
@@ -1225,7 +1254,6 @@ const DRAFT: &str = r#"{"to": "TO", "text": "x", "title": "x", "background": "x"
 #[test]
 fn commands_for_slack_say_that_it_is_not_configured() {
     let (directory, database, mut ledger, session) = managed();
-    // Only a project has threads.
     json(&run(&database, None, &["work", "add", "Exports", "--project", "--goal", "Everyone can export"]));
     let project = ledger.add_session(2, Path::new("/tmp"), 1).unwrap();
     without_config(&directory);
